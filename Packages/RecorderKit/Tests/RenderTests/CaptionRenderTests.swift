@@ -548,18 +548,33 @@ func captionSceneOfAnHourBench() {
             })])
     document.captions = CaptionPlan(show: true, style: .default)
     let timeMap = TimeMap(sequence: document.sequence)
-    var times: [Double] = []
-    var count = 0
-    for run in 0..<6 {
-        let start = DispatchTime.now().uptimeNanoseconds
-        let scene = CaptionScene(document: document, timeMap: timeMap, outputSize: size1080)
-        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
-        if run > 0 { times.append(elapsed) }
-        count = (0..<3600).filter { scene.layer(atOutput: TimeMap.outputNanoseconds(seconds: Double($0) + 0.1)) != nil }.count
+    func measure(_ document: EditDocument, _ name: String) -> Int {
+        var times: [Double] = []
+        var count = 0
+        for run in 0..<6 {
+            let start = DispatchTime.now().uptimeNanoseconds
+            let scene = CaptionScene(document: document, timeMap: timeMap, outputSize: size1080)
+            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+            if run > 0 { times.append(elapsed) }
+            count = (0..<3600).filter { scene.layer(atOutput: TimeMap.outputNanoseconds(seconds: Double($0) + 0.1)) != nil }.count
+        }
+        print(String(format: "%@ at 1080p: median %.1f ms (runs %@); %d of 3600 seconds captioned", name, times.sorted()[2],
+                     times.map { String(format: "%.1f", $0) }.joined(separator: ", "), count))
+        return count
     }
-    print(String(format: "caption scene of an hour at 1080p: median %.1f ms (runs %@); %d of 3600 seconds captioned", times.sorted()[2],
-                 times.map { String(format: "%.1f", $0) }.joined(separator: ", "), count))
-    #expect(count > 3000)
+    #expect(measure(document, "caption scene of an hour") > 3000)
+    // The same hour translated (`translatedCaptions-1`, subtítulos traducidos design): a segment of 89 characters (two
+    // captions) for every 20 words.
+    var translated = document
+    translated.captions.translation = CaptionTranslation(
+        from: "es-MX", language: "en",
+        segments: (0..<450).map { index in
+            let start = 0.4 * Double(index * 20)
+            return TranslatedSegment(
+                take: takeID, start: base.adding(seconds: start), end: base.adding(seconds: start + 7.9),
+                text: "Today we are going to record the screen with captions in English, how is everyone doing?", by: .device)
+        })
+    #expect(measure(translated, "translated caption scene of an hour") > 3000)
     // The CPU time of drawing one caption's texture of two lines, by preset, at 1080p and at 4K: median of 5 after one.
     for size in [size1080, SIMD2(3840, 2160)] {
         var row: [String] = []

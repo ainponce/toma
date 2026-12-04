@@ -174,6 +174,46 @@ private func style(
         #expect(weights.count == 3 && abs(weights[0]) < 0.01 && abs(weights[1] - 0.3) < 0.01 && abs(weights[2] - 0.56) < 0.01, "\(weights)")
     }
 
+    @Test func translatedCaptionsAreInTheirLanguageWithoutTheHighlight() throws {
+        // Spanish said, English shown (subtítulos traducidos design): the translation's language, and the highlight off
+        // for the drawing alone, since its words are not the ones said.
+        var document = captioned(spoken(["Hola", "a", "todos.", "Hoy", "vemos", "el", "panel."]))
+        document.captions.translation = CaptionTranslation(
+            from: "es-MX", language: "en",
+            segments: [
+                TranslatedSegment(
+                    take: takeID, start: base, end: base.adding(seconds: 1.1), text: "Hello everyone.", by: .device),
+                TranslatedSegment(
+                    take: takeID, start: base.adding(seconds: 1.2), end: base.adding(seconds: 2.7), text: "Today we see the panel.",
+                    by: .script),
+            ])
+        #expect(document.captions.style.highlight)
+        let translated = scene(document)
+        let layer = try #require(translated.layer(atOutput: ns(0.5)))
+        #expect(layer.lines == ["Hello everyone."])
+        #expect(layer.language == "en")
+        #expect(layer.highlight == nil && !layer.style.highlight)
+        #expect(try #require(translated.layer(atOutput: ns(1.5))).lines == ["Today we see the panel."])
+        // The same as the scene of the same captions without the highlight.
+        var plain = document
+        plain.captions.style.highlight = false
+        for t in stride(from: 0.0, through: 4, by: 0.1) {
+            #expect(translated.layer(atOutput: ns(t)) == scene(plain).layer(atOutput: ns(t)), "\(t) s")
+        }
+        // Ahead, the next caption, not the next word.
+        #expect(translated.layersAhead(atOutput: ns(0.5)) == [try #require(translated.layer(atOutput: ns(1.5)))])
+        // The font is the translation's language's: Japanese for a Chinese transcript.
+        var japanese = captioned([("直す", 0)], language: "zh-CN")
+        japanese.captions.translation = CaptionTranslation(
+            from: "zh-CN", language: "ja-JP",
+            segments: [TranslatedSegment(take: takeID, start: base, end: base.adding(seconds: 0.3), text: "直す", by: .device)])
+        let drawn = try #require(scene(japanese).layer(atOutput: ns(0.1)))
+        #expect(drawn.language == "ja-JP")
+        let font = try #require(CaptionTypography.font(for: drawn))
+        let used = CTFontCreateForString(font, "直" as CFString, CFRange(location: 0, length: 1))
+        #expect((CTFontCopyFamilyName(used) as String).contains("Hiragino"))
+    }
+
     @Test func layersAreHashedByWhatTheyDraw() {
         let layer = CaptionLayer(
             lines: ["Hola"], highlight: CaptionHighlight(line: 0, range: 0..<4), style: .default, language: "es-MX", fontSize: 64.8,
