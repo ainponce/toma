@@ -1602,6 +1602,216 @@ enum AwaitPoint: CaseIterable {
             #expect(rig.startFailures.isEmpty)
         }
     }
+
+    // MARK: - Agent takes
+
+    private static let agentTakeRunning = "A take is already running."
+    private static let agentNeedsScreenRecording = "Toma needs Screen Recording. Allow it in System Settings › Privacy & Security."
+    private static let agentNeedsMicrophone = "Toma needs the microphone. Record once from Toma to allow it."
+    private static let agentStopped = "The take was stopped before it started recording."
+
+    private static func agentRequest(_ selection: CaptureSelection = .mainDisplay(1), countdown: Int? = nil) -> AgentTakeRequest {
+        AgentTakeRequest(selection: selection, settings: QuickSettings(), countdown: countdown)
+    }
+
+    @Test func anAgentsStartReturnsOnceItRecordsWithItsPackage() async throws {
+        try await withRig(countdown: 3) { rig in
+            let outcome = await rig.controller.startForAgent(Self.agentRequest())
+            #expect(rig.controller.phase.isRecordingATake)
+            let package = try #require(rig.takes.packages.first)
+            #expect(outcome == .recording(package.url))
+            #expect(rig.controller.takePackageURL == package.url)
+            // Without a countdown of its own: the setting's.
+            #expect(rig.sleep.calls == [.seconds(1), .seconds(1), .seconds(1)])
+            #expect(rig.takes.requests == [TakeRequest(selection: .mainDisplay(1), settings: QuickSettings())])
+            #expect(rig.controller.isAgentTake && rig.controller.lastStartFailure == nil)
+            await rig.controller.stop(openingEditor: false)
+
+            #expect(!rig.controller.isAgentTake)
+            #expect(rig.startFailures.isEmpty && rig.onboardingOpenings == 0 && rig.probe.requests.isEmpty)
+            #expect(try rig.takesOnDisk(package.url).map(\.status) == [.complete])
+        }
+    }
+
+    @Test(arguments: [0, 3]) func anAgentsCountdownReplacesTheSettingForItsTakeOnly(countdown: Int) async throws {
+        try await withRig(countdown: 5) { rig in
+            if countdown > 0 { rig.sleep.hold(from: 1) }
+            let starting = Task { await rig.controller.startForAgent(Self.agentRequest(countdown: countdown)) }
+            if countdown > 0 {
+                #expect(await eventually { rig.sleep.heldCall == 1 })
+                #expect(rig.controller.phase == .countingDown(remaining: countdown))
+                #expect(rig.controller.isAgentTake)
+                rig.sleep.releaseAll()
+            }
+            let outcome = await starting.value
+            let package = try #require(rig.takes.packages.first)
+            #expect(outcome == .recording(package.url))
+            #expect(rig.sleep.calls == Array(repeating: .seconds(1), count: countdown))
+            await rig.controller.stop(openingEditor: false)
+
+            // The setting is as it was: the next take counts it.
+            rig.controller.startRecording(selection: .mainDisplay(1), settings: QuickSettings())
+            #expect(await eventually { rig.controller.phase.isRecordingATake })
+            #expect(rig.sleep.calls.count == countdown + 5)
+            await rig.controller.stop(openingEditor: false)
+        }
+    }
+
+    @Test func anAgentsStartIsRefusedWhileATakeIsInProgress() async throws {
+        try await withRig(countdown: 3) { rig in
+            rig.sleep.hold(from: 1)
+            rig.controller.startRecording(selection: .mainDisplay(1), settings: QuickSettings())
+            // Counting down, then recording.
+            #expect(await rig.controller.startForAgent(Self.agentRequest()) == .refused(Self.agentTakeRunning))
+            rig.sleep.releaseAll()
+            #expect(await eventually { rig.controller.phase.isRecordingATake })
+            #expect(await rig.controller.startForAgent(Self.agentRequest(countdown: 0)) == .refused(Self.agentTakeRunning))
+
+            #expect(!rig.controller.isAgentTake)  // the user's take goes on, as it was
+            #expect(rig.takes.packages.count == 1 && rig.onboardingOpenings == 0)
+            await rig.controller.stop(openingEditor: false)
+            #expect(rig.takes.packages.count == 1 && rig.startFailures.isEmpty)
+        }
+    }
+
+    @Test(arguments: [PermissionState.denied, .notDetermined])
+    func anAgentsStartWithoutScreenRecordingIsRefusedWithoutOpeningThePermissions(state: PermissionState) async throws {
+        try await withRig(screenRecording: state, countdown: 3) { rig in
+            #expect(await rig.controller.startForAgent(Self.agentRequest()) == .refused(Self.agentNeedsScreenRecording))
+            #expect(rig.onboardingOpenings == 0 && rig.probe.requests.isEmpty)
+            #expect(rig.controller.phase == .idle && !rig.controller.isAgentTake && rig.controller.currentRequest == nil)
+            #expect(rig.recordingStateChanges == 0 && rig.sleep.calls.isEmpty && rig.takes.requests.isEmpty)
+        }
+    }
+
+    @Test(arguments: [PermissionState.denied, .notDetermined])
+    func anAgentsStartWithoutTheMicrophoneIsRefusedWithoutAskingForIt(state: PermissionState) async throws {
+        try await withRig(microphone: state) { rig in
+            #expect(await rig.controller.startForAgent(Self.agentRequest()) == .refused(Self.agentNeedsMicrophone))
+            #expect(rig.onboardingOpenings == 0 && rig.probe.requests.isEmpty && !rig.controller.isAskingPermission)
+            #expect(rig.controller.phase == .idle && !rig.controller.isAgentTake && rig.takes.requests.isEmpty)
+
+            // With the microphone off, its permission says nothing.
+            var selection = CaptureSelection.mainDisplay(1)
+            selection.microphone = .off
+            let outcome = await rig.controller.startForAgent(Self.agentRequest(selection))
+            let package = try #require(rig.takes.packages.first)
+            #expect(outcome == .recording(package.url))
+            #expect(rig.probe.requests.isEmpty)
+            await rig.controller.stop(openingEditor: false)
+        }
+    }
+
+    @Test func anAgentsTakeLeavesOutACameraNeverAskedFor() async throws {
+        try await withRig(camera: .notDetermined) { rig in
+            var selection = CaptureSelection.mainDisplay(1)
+            selection.camera = .systemDefault
+            let outcome = await rig.controller.startForAgent(Self.agentRequest(selection))
+            let package = try #require(rig.takes.packages.first)
+            #expect(outcome == .recording(package.url))
+            #expect(rig.probe.requests.isEmpty && !rig.controller.isAskingPermission)
+            #expect(rig.controller.notices == [.cameraAccessOff])
+            #expect(rig.takes.grants == [[.screenRecording, .microphone]])
+            await rig.controller.stop(openingEditor: false)
+            #expect(try rig.takesOnDisk(package.url).first?.tracks.map(\.kind) == [.display, .microphone])
+        }
+    }
+
+    @Test func anAgentsTakeThatLosesScreenRecordingWhileCountingDownIsRefused() async throws {
+        try await withRig(countdown: 3) { rig in
+            rig.sleep.hold(from: 2)
+            let starting = Task { await rig.controller.startForAgent(Self.agentRequest()) }
+            #expect(await eventually { rig.sleep.heldCall == 2 })
+            rig.probe.setScreenRecording(.denied)
+            rig.sleep.releaseAll()
+
+            #expect(await starting.value == .refused(Self.agentNeedsScreenRecording))
+            #expect(rig.controller.lastStartFailure == Self.agentNeedsScreenRecording)
+            #expect(rig.onboardingOpenings == 0)  // a start of the user's would open the permissions
+            #expect(rig.controller.phase == .idle && !rig.controller.isAgentTake)
+            #expect(rig.takes.requests.isEmpty && rig.startFailures.isEmpty && rig.probe.requests.isEmpty)
+        }
+    }
+
+    @Test func anAgentsTakeThatFailsToStartIsRefusedWithWhy() async throws {
+        try await withRig(hasMicrophone: false) { rig in
+            let outcome = await rig.controller.startForAgent(Self.agentRequest(.mainDisplay(9)))
+            let why = try #require(rig.controller.lastStartFailure)
+            #expect(outcome == .refused(why))
+            #expect(why == "The take couldn't start: displayNotFound(9)")
+            // Told as the failure of a start of the user's is.
+            #expect(rig.startFailures.map { $0 as? TakePlanError } == [.displayNotFound(9)])
+            #expect(rig.controller.phase == .idle && !rig.controller.isAgentTake)
+            #expect(rig.onboardingOpenings == 0 && rig.controller.notices.isEmpty)
+            #expect(rig.termination.began == rig.termination.ended)
+
+            // The next start no longer says it.
+            let next = await rig.controller.startForAgent(Self.agentRequest())
+            let package = try #require(rig.takes.packages.last)
+            #expect(next == .recording(package.url))
+            #expect(rig.controller.lastStartFailure == nil)
+            await rig.controller.stop(openingEditor: false)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anAgentsTakeStoppedWhileCountingDownIsRefusedAndSavesNothing() async throws {
+        try await withRig(countdown: 3) { rig in
+            rig.sleep.hold(from: 2)
+            let starting = Task { await rig.controller.startForAgent(Self.agentRequest()) }
+            #expect(await eventually { rig.sleep.heldCall == 2 })
+            #expect(await rig.controller.stopForAgent(openingEditor: true) == nil)
+
+            #expect(await starting.value == .refused(Self.agentStopped))
+            #expect(rig.controller.phase == .idle && !rig.controller.isAgentTake && rig.controller.lastStartFailure == nil)
+            let packages = try rig.packagesOnDisk()
+            #expect(packages.isEmpty)
+            #expect(rig.startFailures.isEmpty && rig.editorOpenings.isEmpty && rig.controller.lastSaved == nil)
+        }
+    }
+
+    @Test(arguments: [false, true]) func stopForAgentReturnsTheTakesProject(openingEditor: Bool) async throws {
+        // The setting says the opposite: the agent's stop does as it asks.
+        try await withRig(afterStop: openingEditor ? .stayHere : .openEditor) { rig in
+            let outcome = await rig.controller.startForAgent(Self.agentRequest())
+            let package = try #require(rig.takes.packages.first)
+            #expect(outcome == .recording(package.url))
+            #expect(await rig.controller.stopForAgent(openingEditor: openingEditor) == package.url)
+
+            #expect(rig.controller.phase == .idle && !rig.controller.isAgentTake)
+            #expect(rig.controller.lastSaved?.projectURL == package.url)
+            #expect(rig.controller.lastSaved?.openedEditor == openingEditor)
+            #expect(rig.editorOpenings.map(\.package) == (openingEditor ? [package.url] : []))
+            #expect(try rig.takesOnDisk(package.url).map(\.status) == [.complete])
+            // Without a take: nothing, although one was saved before.
+            #expect(await rig.controller.stopForAgent(openingEditor: openingEditor) == nil)
+            #expect(rig.controller.lastSaved?.projectURL == package.url)
+        }
+    }
+
+    @Test func isAgentTakeLastsUntilTheAgentsTakeEndsItsRestartsIncluded() async throws {
+        try await withRig(countdown: 3) { rig in
+            // A take of the user's is not.
+            rig.controller.startRecording(selection: .mainDisplay(1), settings: QuickSettings())
+            #expect(await eventually { rig.controller.phase.isRecordingATake })
+            #expect(!rig.controller.isAgentTake)
+            await rig.controller.stop(openingEditor: false)
+            #expect(rig.sleep.calls.count == 3)
+
+            let outcome = await rig.controller.startForAgent(Self.agentRequest(countdown: 0))
+            let package = try #require(rig.takes.packages.last)
+            #expect(outcome == .recording(package.url))
+            #expect(rig.controller.isAgentTake)
+            // A restart is still the agent's take, and counts the agent's countdown.
+            try await Task.sleep(for: .milliseconds(300))
+            rig.controller.restartTake()
+            #expect(await eventually { rig.takes.packages.count == 3 && rig.controller.phase.isRecordingATake })
+            #expect(rig.controller.isAgentTake)
+            #expect(rig.sleep.calls.count == 3)
+            let restarted = try #require(rig.takes.packages.last)
+            #expect(await rig.controller.stopForAgent(openingEditor: false) == restarted.url)
+            #expect(!rig.controller.isAgentTake)
+        }
+    }
 }
 
 // MARK: - Rig

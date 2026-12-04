@@ -59,6 +59,11 @@ public final class RecordingController {
     /// Goes up by one each time a take starts recording, also the new take of each restart: the teleprompter
     /// goes back to the top of the script when it changes.
     public private(set) var takeSerial = 0
+    /// The take is an agent's (`startForAgent`): from then until the controller is idle again, its restarts included.
+    public private(set) var isAgentTake = false
+    /// Why the last start ended without a take, if it did not end because it was stopped: the failure `showStartFailure`
+    /// was told, or the permission it found missing once the countdown was over. `nil` from the countdown of each start.
+    public private(set) var lastStartFailure: String?
 
     /// From the moment a take is asked for (its countdown included) until it is closed.
     public var isRecording: Bool { phase != .idle }
@@ -161,9 +166,9 @@ public final class RecordingController {
         }
     }
 
-    @ObservationIgnored private let probe: any PermissionProbe
+    @ObservationIgnored let probe: any PermissionProbe
     @ObservationIgnored let environment: TakeEnvironment
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored private let hooks: (any TakeHooks)?
     /// `takeWillStart` was called, and its `takeDidEnd` is still owed (`endHooks()`).
     @ObservationIgnored private var hooksBegan = false
@@ -201,6 +206,10 @@ public final class RecordingController {
     @ObservationIgnored private var scriptWrites: Task<Void, Never>?
     /// The re-record `startRerecord` began and `rerecordEnded` has not told yet.
     @ObservationIgnored private var pendingRerecord: PendingRerecord?
+    /// What an agent's take counts down instead of `RecorderSettings.countdown`, its restarts too; `nil`: the setting.
+    @ObservationIgnored private var agentCountdown: Int?
+    /// The agent's `startForAgent`, waiting until its take records or the controller is idle again.
+    @ObservationIgnored private var agentStart: CheckedContinuation<AgentStartOutcome, Never>?
 
     /// A re-record from its start until its end is told.
     private struct PendingRerecord {
@@ -248,6 +257,19 @@ public final class RecordingController {
             return
         }
         begin(request, carrying: [], restarting: false)
+    }
+
+    /// Starts a take of `request` for an agent (`startForAgent`, which checked that it may start), as `startRecording`
+    /// does, counting down `countdown` seconds instead of `RecorderSettings.countdown` if given (its restarts too); returns
+    /// once it records, with its package, or once the controller is idle again without it, with why.
+    func beginForAgent(_ request: TakeRequest, countdown: Int?) async -> AgentStartOutcome {
+        isAgentTake = true
+        agentCountdown = countdown.map { max(0, $0) }
+        return await withCheckedContinuation { continuation in
+            agentStart?.resume(returning: .refused(Self.agentTakeRunning))
+            agentStart = continuation
+            begin(request, carrying: [], restarting: false)
+        }
     }
 
     /// Records `selection` with `settings` into the package of `target` as its next take (phase 3 design §8.2), as
@@ -317,22 +339,23 @@ public final class RecordingController {
     }
 
     /// Starts a take of `request`, counting down `RecorderSettings.countdown` seconds first (read now, so a
-    /// change applies from the next take or restart); `carried` is what the user should still know about the
-    /// take it restarts. A restart does not ask for permissions again.
+    /// change applies from the next take or restart), or an agent's countdown; `carried` is what the user should still
+    /// know about the take it restarts. A restart does not ask for permissions again.
     func begin(_ request: TakeRequest, carrying carried: [TakeNotice], restarting: Bool) {
         startCancelled = false
+        lastStartFailure = nil
         currentRequest = request
         // From the countdown on, what was said about the last take no longer applies: its notices go, so a
         // new take that says the same again is heard as new (the island shows new notices).
         notices = carried
         if !carried.contains(.closedWithError) { lastCloseError = nil }
-        let countdown = SettingsStore(defaults: defaults).settings.countdown
+        let countdown = agentCountdown ?? SettingsStore(defaults: defaults).settings.countdown
         setPhase(countdown > 0 ? .countingDown(remaining: countdown) : .starting)
         startTask = Task { await start(request, carrying: carried, countdown: countdown, restarting: restarting) }
     }
 
     /// Chosen, and the Mac has one.
-    private func usesMicrophone(_ request: TakeRequest) -> Bool {
+    func usesMicrophone(_ request: TakeRequest) -> Bool {
         request.selection.microphone != .off && environment.hasMicrophone()
     }
 
@@ -356,13 +379,15 @@ public final class RecordingController {
 
     /// What a take of `request` cannot do without: screen recording; for an iPhone or iPad, which AVFoundation records
     /// as it does a camera, the camera's permission (and never screen recording).
-    private func requiredPermission(_ request: TakeRequest) -> PermissionKind {
+    func requiredPermission(_ request: TakeRequest) -> PermissionKind {
         request.selection.mode == .device ? .camera : .screenRecording
     }
 
-    /// The notices of the take start as `carried`, which stay whether or not it starts.
+    /// The notices of the take start as `carried`, which stay whether or not it starts. An agent's take never asks for a
+    /// permission nor opens the permissions: what it lacks is its `lastStartFailure`.
     private func start(_ request: TakeRequest, carrying carried: [TakeNotice], countdown: Int, restarting: Bool) async {
         var request = request
+        let forAgent = isAgentTake
         let wantsMicrophone = request.selection.microphone != .off
         let usesMicrophone = usesMicrophone(request)
         let wantsCamera = request.selection.camera != .off
@@ -371,8 +396,8 @@ public final class RecordingController {
         // the answer (the prompt is gone by then, so it is not in the video). System audio is never asked for here:
         // its prompt does not wait for an answer. An iPhone needs the camera's, with the Mac's camera or without it.
         if !restarting {
-            if usesMicrophone { await askIfNeverAsked(.microphone) }
-            if wantsCamera || required == .camera { await askIfNeverAsked(.camera) }
+            if usesMicrophone, !forAgent { await askIfNeverAsked(.microphone) }
+            if wantsCamera || required == .camera, !forAgent { await askIfNeverAsked(.camera) }
             // Once the permissions are answered, with the countdown on screen and before its first second, so the
             // notifications are quiet while it runs. A restart keeps what they prepared, as it keeps the permissions.
             if !startCancelled { await beginHooks(for: &request) }
@@ -404,9 +429,10 @@ public final class RecordingController {
         let preflight = RecordingPreflight.evaluate(probe: probe, wanted: wanted, required: required)
         guard preflight.canRecord, !startCancelled else {
             notices = carried
+            if !startCancelled { lastStartFailure = Self.agentMissing(required) }
             setPhase(.idle)
             // Screen recording was turned off meanwhile (an iPhone's camera permission, or refused when asked).
-            if !startCancelled { openOnboarding() }
+            if !startCancelled, !forAgent { openOnboarding() }
             endedWithoutATake(request)
             await endHooks()
             return
@@ -456,6 +482,7 @@ public final class RecordingController {
                 }
                 // No take was recorded: the failure says why, and nothing said about the take applies.
                 notices = carried
+                if !startCancelled { lastStartFailure = Self.agentStartFailed(error) }
                 setPhase(.idle)
                 if !startCancelled { showStartFailure(error) }
                 endedWithoutATake(request)
@@ -651,7 +678,7 @@ public final class RecordingController {
         .save(opensEditor: SettingsStore(defaults: defaults).settings.afterStop == .openEditor)
     }
 
-    private func stop(_ outcome: StopOutcome) async {
+    func stop(_ outcome: StopOutcome) async {
         if let stopTask {
             if isRestarting { stopDuringRestart = outcome.joined(with: stopDuringRestart) }
             await stopTask.value
@@ -885,8 +912,28 @@ public final class RecordingController {
         if phase == .idle {
             currentRequest = nil
             recordsMicrophone = false
+            isAgentTake = false
+            agentCountdown = nil
         }
         if wasRecording != isRecording { recordingStateChanged() }
+        answerAgentStart()
+    }
+
+    /// Answers the agent's `startForAgent` once its take records, with its package, or once the controller is idle
+    /// again without it, with why (`lastStartFailure`; none: it was stopped).
+    private func answerAgentStart() {
+        guard let waiting = agentStart else { return }
+        let outcome: AgentStartOutcome
+        switch phase {
+        case .recording:
+            outcome = takePackageURL.map(AgentStartOutcome.recording) ?? .refused(Self.agentStoppedBeforeRecording)
+        case .idle:
+            outcome = .refused(lastStartFailure ?? Self.agentStoppedBeforeRecording)
+        case .countingDown, .starting, .stopping:
+            return
+        }
+        agentStart = nil
+        waiting.resume(returning: outcome)
     }
 
     private func addNotice(_ notice: TakeNotice) {

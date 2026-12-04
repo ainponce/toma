@@ -16,6 +16,9 @@ public struct TeleprompterSettings: Codable, Equatable, Sendable {
     /// "Follow the Voice" (phase 3 design §8.4): while a take records, the script goes where the voice is instead of up at
     /// `speed`.
     public var followsVoice: Bool = false
+    /// The language the voice is followed in (a locale identifier such as `en-US`), as an agent's script set it (`toma
+    /// script set --language`); `nil`: the one Captions use, as before.
+    public var language: String? = nil
 
     public static let fontSizes = 14.0...40.0
     public static let fontStep = 2.0
@@ -26,7 +29,7 @@ public struct TeleprompterSettings: Codable, Equatable, Sendable {
 
     public init(
         isOn: Bool = false, script: String = "", fontSize: Double = 22, speed: Double = 1, opacity: Double = 0.85,
-        followsVoice: Bool = false
+        followsVoice: Bool = false, language: String? = nil
     ) {
         self.isOn = isOn
         self.script = script
@@ -34,6 +37,7 @@ public struct TeleprompterSettings: Codable, Equatable, Sendable {
         self.speed = speed
         self.opacity = opacity
         self.followsVoice = followsVoice
+        self.language = language
     }
 
     /// A field missing from what was saved (by a version that did not have it), or that this version
@@ -47,6 +51,7 @@ public struct TeleprompterSettings: Codable, Equatable, Sendable {
         speed = (try? container.decodeIfPresent(Double.self, forKey: .speed)) ?? defaults.speed
         opacity = (try? container.decodeIfPresent(Double.self, forKey: .opacity)) ?? defaults.opacity
         followsVoice = (try? container.decodeIfPresent(Bool.self, forKey: .followsVoice)) ?? defaults.followsVoice
+        language = (try? container.decodeIfPresent(String.self, forKey: .language)) ?? defaults.language
     }
 
     /// Each value in its range, and the size on its step: `14 + ((size − 14) / 2).rounded() × 2`, a tie going

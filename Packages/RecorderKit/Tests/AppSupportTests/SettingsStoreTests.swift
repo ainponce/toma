@@ -310,6 +310,28 @@ import Testing
         }
     }
 
+    @Test func agentPointerIsOffUntilTurnedOnAndDecodesOldSettings() throws {
+        try withDefaults { defaults in
+            let store = SettingsStore(defaults: defaults)
+            #expect(!store.settings.allowsAgentPointer && !RecorderSettings().allowsAgentPointer)
+
+            // Saved by a version without the setting: off, and the rest is kept.
+            defaults.set(Data(#"{"countdownSeconds":5,"recordFocus":true}"#.utf8), forKey: SettingsStore.key)
+            #expect(!store.settings.allowsAgentPointer)
+            #expect(store.settings.countdownSeconds == 5 && store.settings.recordFocus)
+
+            var settings = store.settings
+            settings.allowsAgentPointer = true
+            store.settings = settings
+            #expect(SettingsStore(defaults: defaults).settings == settings)
+            #expect(SettingsStore(defaults: defaults).settings.allowsAgentPointer)
+
+            // A value this version cannot read: off, and the rest is kept.
+            defaults.set(Data(#"{"countdownSeconds":10,"allowsAgentPointer":"yes"}"#.utf8), forKey: SettingsStore.key)
+            #expect(!store.settings.allowsAgentPointer && store.settings.countdownSeconds == 10)
+        }
+    }
+
     /// Saves `settings` in `defaults` as another version could have: with `change` made to the object at `key`.
     private func save(
         _ settings: RecorderSettings, in defaults: UserDefaults, changing key: String, _ change: (inout [String: Any]) -> Void

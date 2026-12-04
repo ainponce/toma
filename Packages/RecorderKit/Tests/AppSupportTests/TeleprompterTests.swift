@@ -199,6 +199,23 @@ import Testing
         #expect(on.clamped().followsVoice)
     }
 
+    @Test func languageDefaultsToCaptionsOneAndDecodesOldSettings() throws {
+        #expect(TeleprompterSettings().language == nil)
+        // What phase 3 saved: no `language`.
+        let old = Data(#"{"isOn":true,"script":"Hola","fontSize":30,"speed":1.5,"opacity":0.6,"followsVoice":true}"#.utf8)
+        let decoded = try JSONDecoder().decode(TeleprompterSettings.self, from: old)
+        #expect(decoded == TeleprompterSettings(isOn: true, script: "Hola", fontSize: 30, speed: 1.5, opacity: 0.6, followsVoice: true))
+        #expect(decoded.language == nil)
+        // Saved and read again, with one.
+        let english = TeleprompterSettings(isOn: true, script: "[[intro]] Hello", followsVoice: true, language: "en-US")
+        #expect(try JSONDecoder().decode(TeleprompterSettings.self, from: JSONEncoder().encode(english)) == english)
+        // A value it cannot read takes its default; the rest is kept.
+        let wrong = Data(#"{"isOn":true,"script":"Hola","language":42}"#.utf8)
+        #expect(try JSONDecoder().decode(TeleprompterSettings.self, from: wrong) == TeleprompterSettings(isOn: true, script: "Hola"))
+        // Clamping keeps it.
+        #expect(english.clamped().language == "en-US")
+    }
+
     @Test func rerecordStartsAtItsWord() throws {
         let script = TeleprompterLinesTests.script(words: 120)
         let lines = TeleprompterLines(script: script, words: ScriptWords(script), fontSize: 22, width: TeleprompterLinesTests.width)
