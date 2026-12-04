@@ -21,6 +21,8 @@ import Foundation
 @MainActor public enum ProjectRunner {
     /// How long the app has to answer a change, an undo or a redo: 30 s.
     public static let appTimeout: Duration = .seconds(30)
+    /// How long the app has to answer a list with `translateCaptions`, which translates on the Mac first: 5 minutes.
+    public static let translationTimeout: Duration = .seconds(300)
     /// How long the app has to answer a `flush`: 10 s.
     public static let flushTimeout: Duration = .seconds(10)
 
@@ -126,7 +128,7 @@ import Foundation
     ) async -> BatchResult? {
         let request = ControlRequest(op: .apply, package: url.path, commands: commands)
         let response: ControlResponse
-        switch await askTheApp(request, environment: environment, timeout: appTimeout) {
+        switch await askTheApp(request, environment: environment, timeout: appTimeout(for: commands)) {
         case let .success(answer): response = answer
         case let .failure(error): return BatchResult(results: [], error: error, failedIndex: nil)
         case nil: return nil
@@ -134,6 +136,12 @@ import Foundation
         guard response.handled || response.error != nil else { return nil }
         for (k, result) in response.results.enumerated() { each?(k, result) }
         return BatchResult(results: response.results, error: response.error, failedIndex: response.failedIndex)
+    }
+
+    /// How long the app has to answer `commands`: `translationTimeout` with a `translateCaptions` among them (translating
+    /// an hour of speech takes more than `appTimeout`), `appTimeout` otherwise.
+    static func appTimeout(for commands: [ProjectCommand]) -> Duration {
+        commands.contains { if case .translateCaptions = $0 { true } else { false } } ? translationTimeout : appTimeout
     }
 
     /// An undo or a redo: on the package, or by the app if another process holds `edit.lock` and it is the app.

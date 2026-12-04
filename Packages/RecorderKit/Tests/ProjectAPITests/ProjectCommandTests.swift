@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import Analysis
 import Foundation
 import ProjectFormat
 import Testing
@@ -20,6 +21,10 @@ let everyCommand: [ProjectCommand] = [
     .addTitleCard(at: .end, title: "End", subtitle: nil), .addText(from: 1, to: 2, text: "Click", x: 0.5, y: 0.8),
     .addMusic(theme: "calm", volume: -18), .addMusic(theme: "focus", volume: nil), .removeMusic, .setTitle("Title"),
     .setSummary("Summary"), .transcribe(language: "es-AR", replace: true), .transcribe(language: nil, replace: false),
+    .translateCaptions(language: "en", script: nil),
+    .translateCaptions(
+        language: "en-GB", script: [ScriptCaption(said: "Este es el panel.", caption: "This is the panel."), ScriptCaption(said: "Eh…", caption: "")]),
+    .removeCaptionTranslation,
 ]
 
 @Test func everyCommandRoundTrips() throws {
@@ -103,7 +108,7 @@ let everyCommand: [ProjectCommand] = [
     else { throw TestSupportFailure("the schema has no $defs or command enum") }
     #expect(Set(defs.keys) == Set(ProjectCommand.names))
     #expect(names == ProjectCommand.names.map(JSONValue.string))
-    #expect(ProjectCommand.names.count == 23)
+    #expect(ProjectCommand.names.count == 25)
     #expect(Set(everyCommand.map(\.name)).count == ProjectCommand.names.count)
     #expect(root["$schema"] == .string("https://json-schema.org/draft/2020-12/schema"))
     // Each one's `command` is its name, and the keys it needs are in its properties.
@@ -163,4 +168,39 @@ struct TestSupportFailure: Error, CustomStringConvertible {
     #expect(error(#"{"type":"desktop","file":"x"}"#)?.code == .invalidCommand)
     #expect(error(#"{"type":"gradient","start":[1,0,0,1],"end":[0,0,1,1],"angle":90}"#) == nil)
     #expect(error(#"{"type":"wallpaper","wallpaper":"aurora-1"}"#) == nil)
+}
+
+@Test func aScriptIsReadStrictly() throws {
+    func error(_ text: String) -> APIError? {
+        do throws(APIError) {
+            _ = try ProjectCommand.list(from: Data(text.utf8))
+            return nil
+        } catch {
+            return error
+        }
+    }
+    let script = #"{"command":"translateCaptions","language":"en","script":[{"said":"Hola a todos.","caption":"Hi, everyone."}]}"#
+    #expect(try ProjectCommand.list(from: Data(script.utf8))
+        == [.translateCaptions(language: "en", script: [ScriptCaption(said: "Hola a todos.", caption: "Hi, everyone.")])])
+    // Without a script, the Mac translates; `null` is no script.
+    #expect(try ProjectCommand.list(from: Data(#"{"command":"translateCaptions","language":"en","script":null}"#.utf8))
+        == [.translateCaptions(language: "en", script: nil)])
+    #expect(try ProjectCommand.list(from: Data(#"{"command":"removeCaptionTranslation"}"#.utf8)) == [.removeCaptionTranslation])
+
+    let language = try #require(error(#"{"command":"translateCaptions"}"#))
+    #expect(language.code == .invalidCommand && language.message.contains("language"))
+    let unknown = try #require(error(#"{"command":"translateCaptions","language":"en","script":[{"said":"a","caption":"b","note":1}]}"#))
+    #expect(unknown.code == .invalidCommand && unknown.message.contains("note"), "\(unknown)")
+    let noCaption = try #require(error(#"{"command":"translateCaptions","language":"en","script":[{"said":"a"}]}"#))
+    #expect(noCaption.code == .invalidCommand && noCaption.message.contains("caption"))
+    let noSaid = try #require(error(#"{"command":"translateCaptions","language":"en","script":[{"caption":"b"}]}"#))
+    #expect(noSaid.code == .invalidCommand && noSaid.message.contains("said"))
+    for wrong in [
+        #""script":"Hola""#, #""script":{"said":"a","caption":"b"}"#, #""script":["Hola"]"#,
+        #""script":[{"said":1,"caption":"b"}]"#, #""script":[{"said":"a","caption":null}]"#,
+    ] {
+        let found = error(#"{"command":"translateCaptions","language":"en","# + wrong + "}")
+        #expect(found?.code == .invalidCommand, "\(wrong)")
+    }
+    #expect(error(#"{"command":"removeCaptionTranslation","language":"en"}"#)?.code == .invalidCommand)
 }

@@ -33,7 +33,7 @@ toma --help           # los subcomandos y los códigos de salida
 
 | Subcomando | Qué hace |
 |---|---|
-| `toma info <proyecto>` | Describe el proyecto: título, duración, tomas y pistas, la secuencia de clips, marcadores, capítulos, zoom, estilo, cámara, música y transcripción |
+| `toma info <proyecto>` | Describe el proyecto: título, duración, tomas y pistas, la secuencia de clips, marcadores, capítulos, zoom, estilo, cámara, música, transcripción y, si la tiene, la traducción de los subtítulos |
 | `toma validate <proyecto>` | Comprueba que abre, las reglas de su documento, sus registros y los archivos que nombra; sale con 1 si no es válido |
 | `toma transcript <proyecto>` | El texto que dice la salida; con `--json`, cada palabra con sus tiempos |
 | `toma markers <proyecto>` | Los marcadores: su tiempo en la salida, su id y su nombre |
@@ -71,13 +71,15 @@ app), y el resultado dice `"via": "app"`. La respuesta llega cuando el cambio ya
   y exportan el último cambio.
 - Por la app no se hacen `transcribe` ni un `setBackground` con una imagen de afuera del proyecto: dan `notAvailable`
   (hacerlo en Toma, o cerrar ahí el proyecto y volver a correr el comando).
+- `translateCaptions` sí se hace por la app: traduce con la traducción de la Mac, igual que sin ella, y queda un solo
+  paso que Edición ▸ Deshacer deshace («Deshacer Idioma de los subtítulos»). Ver «Subtítulos en otro idioma».
 - Mientras se arrastra algo en el editor (un bloque, un borde, la cámara), un comando no cambia nada y da `refused`
   («…try again in a moment»): volver a correrlo cuando termine el gesto.
 - `locked` (código 3) quiere decir que no se hizo nada: el que tiene el `edit.lock` no es Toma (otro `toma`, otra Mac por
   una carpeta compartida), o Toma no tiene ese proyecto abierto para editar. Se puede volver a intentar cuando lo suelte.
-- `refused` (código 1) con «Toma did not answer…» quiere decir que Toma está abierta pero no contestó a tiempo (30 s) o
-  cortó la conexión: el cambio pudo haberse hecho. Antes de repetirlo, leer el proyecto (`toma info`, `project_info`):
-  un `cut` repetido corta dos veces.
+- `refused` (código 1) con «Toma did not answer…» quiere decir que Toma está abierta pero no contestó a tiempo (30 s, y 5
+  minutos para una lista con `translateCaptions`) o cortó la conexión: el cambio pudo haberse hecho. Antes de repetirlo,
+  leer el proyecto (`toma info`, `project_info`): un `cut` repetido corta dos veces.
 - Si el que tiene el `edit.lock` no es Toma (otro `toma`, otra Mac por una carpeta compartida), o no hay una Toma que
   conteste, sigue siendo `locked`. Si Toma contesta pero no a tiempo (30 s), es `refused`: puede que igual lo haga, así
   que leer el proyecto (`info`, `project_info`) antes de volver a mandarlo, o se hace dos veces.
@@ -157,6 +159,102 @@ Lo mismo con el MCP: `script_set` con `{"script": "[[inicio]] Esto es…"}`, `ta
 `take_wait` con `{"cue": "inicio"}` (si vuelve `reached: false`, otra vez), `pointer_move` con `{"x": 640, "y": 220, "ms":
 700}`, y `take_stop`, que devuelve `{"project": "/Users/ana/Movies/Toma/Ventas.toma"}` para pasarlo como `project` a
 `apply_commands` y el resto.
+
+### Subtítulos en otro idioma
+
+Los subtítulos salen de la transcripción, en el idioma hablado. `translateCaptions` los muestra en otro idioma: en el
+video, en la pista del editor y en el `.srt`/`.vtt`. La transcripción no cambia, así que se puede seguir cortando por
+texto, corrigiendo y volviendo a transcribir. Hay dos modos:
+
+- **Traducidos en la Mac**, con `{"command":"translateCaptions","language":"en"}`. Las frases de lo que queda en la
+  secuencia se traducen en un solo lote con la traducción de Apple, que necesita macOS 26.
+  - Toma nunca baja un idioma. Si el par no está en la Mac, da `notAvailable` y dice dónde bajarlo (Ajustes del
+    Sistema ▸ General ▸ Idioma y región ▸ Idiomas de traducción).
+  - Antes de macOS 26, o si la Mac no traduce ese par, también da `notAvailable`.
+- **Con la traducción del guion**, con `script`: una lista de párrafos `{"said": "…", "caption": "…"}`.
+  - `said` es lo que se dice, en el idioma de la transcripción, y puede llevar los pies `[[nombre]]` del guion, que no
+    cuentan. `caption` es su subtítulo, en `language`.
+  - Toma busca cada párrafo en lo dicho y muestra su `caption` mientras suena. Si `said` y `caption` tienen la misma
+    cantidad de oraciones, cada oración del subtítulo va con la suya.
+  - Un párrafo salteado no corre los tiempos de los demás, y lo improvisado (3 palabras seguidas o más) se traduce en la
+    Mac. Si el par no está en la Mac, eso queda sin subtítulo y el resultado lo avisa.
+  - Un guion que cubre todo lo dicho no usa la traducción de la Mac. Un `caption` vacío no da subtítulo, a propósito.
+
+Lo que conviene saber:
+
+- **Avisos.** El resultado trae `warnings`, en inglés:
+  - uno por cada párrafo que no se oyó, contados desde 1, con sus primeras palabras:
+    `paragraph 7 was not heard: "Ahora vamos a ver el reporte…"`;
+  - cuántas palabras de fuera del guion se tradujeron en la Mac, o quedaron sin subtítulo y por qué;
+  - un `caption` de más de 2000 caracteres, que se recorta.
+- **Errores.**
+  - Sin transcripción, `refused`.
+  - Un `language` vacío o del idioma de la transcripción (`es-AR` en una transcripción `es-MX`), `invalidCommand`.
+  - Un `script` vacío, de más de 2000 párrafos o con un `said` vacío, `invalidCommand`.
+  - Un guion y una transcripción demasiado largos para alinear, `outOfRange`.
+  - Si no saldría ningún subtítulo, `refused`, o `notAvailable` cuando la razón es que la Mac no traduce lo dicho.
+- **Después.** `translateCaptions` reemplaza la traducción que haya, y con el mismo resultado responde `changed: false`.
+  - Los cortes, las pausas acortadas y las velocidades que vengan después mueven cada subtítulo con su frase.
+  - Una frase cortada en más de la mitad desaparece. Una cortada en menos se sigue mostrando entera: para que coincida,
+    volver a traducir después de editar.
+  - `removeCaptionTranslation` vuelve al idioma hablado.
+  - Poner, cambiar y sacar la traducción se deshace de a un paso («Idioma de los subtítulos»).
+- **Lo que se lee.** `toma info` (y `project_info`) dice `captions.translation`: el idioma, el de la transcripción, la
+  cantidad de segmentos y cuántos vienen del guion. `toma transcript` sigue en el idioma hablado.
+- **Por la app.** Con el proyecto abierto en Toma, la app lo hace con la traducción de la Mac, igual que sin ella.
+
+Un ejemplo: un recorrido que un agente graba en español, con subtítulos en inglés que trae el guion.
+
+- El guion se carga con `--language es-MX`, y se transcribe en `es-MX`: para el español de América, es el modelo de
+  voz que tiene la Mac.
+- `transcribe` también acepta `es-AR` o `es-419`, y los lleva a `es-MX`, como la app; antes iban a `es-ES`. Sin
+  `--language`, `toma script set` detecta el idioma del texto y, si es el de la Mac, usa su región (`es` en una Mac en
+  `es-AR` da `es-AR`).
+- Después de `take stop`, el agente manda un lote con un marcador por cada pie (13 en este recorrido), la transcripción,
+  la traducción del guion y las pausas acortadas.
+
+```sh
+toma script set guion.txt --language es-MX
+toma take start --window "Safari/Ventas"
+# … take wait y pointer en cada pie …
+toma take stop                                             # imprime /Users/ana/Movies/Toma/Ventas.toma
+toma edit /Users/ana/Movies/Toma/Ventas.toma --file lote.json
+```
+
+`lote.json`:
+
+```json
+[
+  {"command": "addMarker", "at": 0.8, "name": "Inicio"},
+  {"command": "addMarker", "at": 6.2, "name": "Panel"},
+  {"command": "addMarker", "at": 12.5, "name": "Filtro"},
+  {"command": "addMarker", "at": 18.1, "name": "Pedidos"},
+  {"command": "addMarker", "at": 24.9, "name": "Detalle"},
+  {"command": "addMarker", "at": 31.4, "name": "Cliente"},
+  {"command": "addMarker", "at": 37.0, "name": "Mapa"},
+  {"command": "addMarker", "at": 43.6, "name": "Reportes"},
+  {"command": "addMarker", "at": 50.2, "name": "Exportar"},
+  {"command": "addMarker", "at": 56.7, "name": "Ajustes"},
+  {"command": "addMarker", "at": 62.3, "name": "Usuarios"},
+  {"command": "addMarker", "at": 68.8, "name": "Ayuda"},
+  {"command": "addMarker", "at": 74.1, "name": "Cierre"},
+  {"command": "transcribe", "language": "es-MX"},
+  {"command": "translateCaptions", "language": "en", "script": [
+    {"said": "[[inicio]] Este es el panel de ventas.", "caption": "This is the sales panel."},
+    {"said": "[[filtro]] Con este filtro vemos solo el último mes. Y acá, los pedidos.",
+     "caption": "With this filter we only see last month. And here, the orders."}
+  ]},
+  {"command": "shortenPauses", "longerThan": 1.2}
+]
+```
+
+- Las marcas van primero, porque sus tiempos son los de la grabación, antes de acortar nada.
+- El `script` es el mismo texto del guion, partido en párrafos (acá se ven solo los dos primeros).
+- `shortenPauses` va al final, y los subtítulos se mueven con sus frases.
+- Si el lote para en `translateCaptions` (por ejemplo, con `notAvailable`), lo de antes queda hecho. Se puede volver a
+  mandar desde ahí.
+- Toma tiene que estar abierta para la toma, pero sin el proyecto abierto en el editor (`take stop` sin
+  `--open-editor`): por la app, `transcribe` da `notAvailable`.
 
 ### Exportar
 
@@ -293,8 +391,8 @@ con `id: null`.
 - **La app.** Si Toma tiene el proyecto abierto, tiene su `edit.lock`: `apply_commands`, `undo` y `redo` se los pide a
   la app, que los hace en su editor (se ven al instante, se deshacen con Edición ▸ Deshacer y el resultado dice
   `"via": "app"`), y leer y exportar le piden antes que guarde lo que muestra (ver «Con el proyecto abierto en Toma»).
-  `transcribe` y una imagen de afuera para el fondo dan `notAvailable` por ese camino, y un comando mientras se arrastra
-  algo en el editor, `refused`. Si el `edit.lock` lo tiene otro proceso, `locked` (no se hizo nada); si Toma no contesta,
+  `transcribe` y una imagen de afuera para el fondo dan `notAvailable` por ese camino (`translateCaptions` sí lo hace la
+  app), y un comando mientras se arrastra algo en el editor, `refused`. Si el `edit.lock` lo tiene otro proceso, `locked` (no se hizo nada); si Toma no contesta,
   `refused` (pudo haberse hecho: leer el proyecto antes de repetirlo).
 
 ### Sesión de ejemplo: Claude Code

@@ -219,6 +219,44 @@ public enum CommandSchema {
                     "language": string("BCP 47 (es-AR, en-US); without it, the system's."),
                     "replace": boolean("Replace a transcript with corrections, losing them."),
                 ], examples: [["language": "en-US"], ["language": "es-AR", "replace": true]]),
+            command(
+                "translateCaptions",
+                "Shows the captions in another language than the one spoken; the transcript stays as it is. Without `script`, "
+                    + "this Mac translates the transcript's sentences (never downloads a language). With it, each paragraph's "
+                    + "`caption` shows while its `said` is heard, and what is said outside the script (3 words or more) is "
+                    + "translated on this Mac. It replaces the translation there is; warnings say what was not heard.",
+                [
+                    "language": string("The captions' language, BCP 47 (en, pt-BR): another than the transcript's."),
+                    "script": [
+                        "type": "array",
+                        "description": "The script's paragraphs, in order, with their translation: 1 to "
+                            + "\(CaptionTranslationWork.scriptLimit).",
+                        "minItems": 1, "maxItems": CaptionTranslationWork.scriptLimit,
+                        "items": [
+                            "type": "object",
+                            "properties": [
+                                "said": string("What is said, in the transcript's language: not empty."),
+                                "caption": string(
+                                    "What the captions show while it is heard, in `language`; \"\" for none.",
+                                    limit: TranslatedSegment.textLimit),
+                            ] as [String: Any],
+                            "required": ["said", "caption"],
+                        ] as [String: Any],
+                    ] as [String: Any],
+                ], required: ["language"],
+                examples: [
+                    ["language": "en"],
+                    [
+                        "language": "en",
+                        "script": [
+                            ["said": "Este es el panel de ventas.", "caption": "This is the sales panel."],
+                            ["said": "Acá se ven los pedidos de la semana.", "caption": "Here you see this week's orders."],
+                        ],
+                    ] as [String: Any],
+                ]),
+            command(
+                "removeCaptionTranslation", "Shows the captions in the language spoken again: the translation goes.",
+                examples: [[:]]),
         ]
     }
 

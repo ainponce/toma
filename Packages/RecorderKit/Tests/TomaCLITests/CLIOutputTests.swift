@@ -88,6 +88,15 @@ import Testing
             transcript  none
 
             """)
+        var translated = Self.report
+        translated.captions = CaptionsReport(translation: TranslationReport(language: "en", from: "es-MX", segments: 42, script: 30))
+        #expect(CLIOutput.info(translated).hasSuffix("""
+            transcript  es-MX, 120 words
+            captions    translated from es-MX to en, 42 segments, 30 from the script
+
+            """))
+        translated.captions?.translation.script = 0
+        #expect(CLIOutput.info(translated).hasSuffix("captions    translated from es-MX to en, 42 segments\n"))
     }
 
     @Test func markersAndChaptersText() {

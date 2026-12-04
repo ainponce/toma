@@ -20,7 +20,8 @@ public struct CommandResult: Codable, Equatable, Sendable {
     public var undo: String?
     public var via: Via
     /// What else happened, in English, a sentence each: the opening for this command set aside an `edit.json` it could
-    /// not read, or a damaged log. `nil` (left out of the JSON) with nothing to say.
+    /// not read, or a damaged log; what `translateCaptions` left out (a paragraph not heard, words outside the script).
+    /// `nil` (left out of the JSON) with nothing to say.
     public var warnings: [String]?
 
     public init(

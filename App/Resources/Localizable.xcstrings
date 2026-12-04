@@ -2175,6 +2175,17 @@
         }
       }
     },
+    "Captions Language" : {
+      "comment" : "Undo label (Edit ▸ Undo «…»): the captions were translated into another language, or back to the one spoken",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Idioma de los subtítulos"
+          }
+        }
+      }
+    },
     "Card" : {
       "comment" : "What a privacy block made by the sensitive data search hides: a credit card number",
       "localizations" : {
@@ -13445,17 +13456,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Transición"
-          }
-        }
-      }
-    },
-    "Translate Captions" : {
-      "comment" : "Undo label (Edit ▸ Undo «…»): the captions were translated into another language, or back to the one spoken",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Traducir los subtítulos"
           }
         }
       }

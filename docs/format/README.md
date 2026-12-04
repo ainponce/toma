@@ -99,6 +99,8 @@ Un comando es un objeto JSON con su nombre en `command` (su esquema: [`schema/ed
 | `addMusic`, `removeMusic` | `theme`, `volume`?; — | Un tema de la biblioteca de Toma desde el comienzo de la salida (`volume` en dB, de −120 a 6; −14 sin él); saca toda la música |
 | `setTitle`, `setSummary` | `title`; `summary` | El título o el resumen del proyecto; `""` lo saca |
 | `transcribe` | `language`?, `replace`? | Transcribe las tomas en la Mac, sin bajar ningún modelo; `replace` acepta perder las correcciones |
+| `translateCaptions` | `language`, `script`? | Los subtítulos en `language` (BCP 47), y la transcripción sigue en el idioma hablado. Sin `script`, la Mac traduce las frases de la transcripción, sin bajar ningún idioma. Con `script` (de 1 a 2000 párrafos `{"said", "caption"}`), cada `caption` se muestra mientras se oye su `said`, y lo dicho fuera del guion se traduce en la Mac. Reemplaza la traducción que haya; sus `warnings` dicen los párrafos que no se oyeron. Ver [Cambios del documento 6](#cambios-del-documento-6) |
+| `removeCaptionTranslation` | — | Vuelve a los subtítulos en el idioma hablado |
 
 ### Los códigos de error
 
@@ -113,7 +115,7 @@ Lo que la API rechaza tiene un código estable y un mensaje en inglés para leer
 | `outOfRange` | Un tiempo, una velocidad, una profundidad o un punto fuera de lo que toma el comando: fuera de `[0, duración]`, `from` no menor que `to`, un número no finito |
 | `refused` | El comando no se puede hacer en el proyecto como está, y el mensaje dice por qué (un marcador o un bloque que no existe, un proyecto sin transcripción, un estilo que no está); también un comando a un proyecto abierto para leer, deshacer sin nada que deshacer, o un cambio que no se pudo guardar |
 | `exportFailed` | El export no terminó |
-| `notAvailable` | Lo que el comando necesita no está en esta Mac (el motor o el modelo de la transcripción) o no se puede hacer por ese camino |
+| `notAvailable` | Lo que el comando necesita no está en esta Mac (el motor o el modelo de la transcripción, el par de idiomas de la traducción) o no se puede hacer por ese camino |
 | `uploadFailed` | Compartir: la subida al almacenamiento del usuario falló (la red, la respuesta del almacenamiento) o el link no se pudo guardar en `shares.json`; lo que se alcanzó a subir se borra |
 
 Los códigos de salida de `toma`:
@@ -2827,6 +2829,7 @@ Un documento 6 con una traducción, en la parte que cambia (el ejemplo [`example
 - **Lo que se omite.** `translation` mientras los subtítulos están en el idioma hablado: nunca se escribe como `null`. Un documento sin traducción es el legado, con los mismos bytes que en el documento 5 salvo `documentVersion`, y sus subtítulos salen de las palabras como siempre (`captionLines-1`, que no cambia).
 - **Anclados a la fuente.** Igual que las palabras, los segmentos guardan tiempo de la toma y se ubican en la salida con `TimeMap.outputRange(ofSource:take:)`: los cortes, las pausas acortadas, las velocidades y el recorte que vengan después los mueven solos. Un segmento con menos de la mitad de su tramo en la secuencia no se muestra (la regla de las palabras, `TranscriptTiming`). Si se corta parte de una frase ya traducida, la frase se sigue mostrando entera: para que coincida hay que volver a traducir.
 - **Con una traducción**, los subtítulos (el video, la pista del editor y el `.srt`/`.vtt`) se arman con sus segmentos en lugar de las palabras, con la regla `translatedCaptions-1`, que va al lado de `captionLines-1`.
+- **Los comandos.** `translateCaptions` la pone o la reemplaza y `removeCaptionTranslation` la saca (ver [Los comandos](#los-comandos)). Sin guion, cada frase de lo que queda en la secuencia es un segmento `device`. Con guion, cada párrafo oído da segmentos `script` (uno por oración cuando `said` y `caption` tienen la misma cantidad), y las frases de 3 palabras o más dichas fuera del guion, segmentos `device`. `from` es el idioma de la transcripción y `language` queda en BCP 47. Cómo se usan: [`docs/automation.md`](../automation.md#subtítulos-en-otro-idioma).
 
 ### La migración del documento 5 al 6
 

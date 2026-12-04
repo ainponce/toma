@@ -3,6 +3,7 @@ import Analysis
 import Editing
 import Foundation
 import ProjectFormat
+import Transcription
 
 /// What the control socket works on in the app: the editor of the package the request names, its session and what the
 /// editor's gestures go through (fases 4 y 5 design §6.4). The app makes one of its `EditorModel`; the tests, of an
@@ -33,13 +34,17 @@ import ProjectFormat
     /// timeline or a bar of the panel), whose step is made on the document as it was when it began: a request then
     /// changes nothing and is `refused`, to be tried again.
     public var isGesturing: @MainActor () -> Bool
+    /// What translates the captions for `translateCaptions` (`SystemCaptionTranslator` in the app from macOS 26); `nil`
+    /// before: `notAvailable`.
+    public var translator: (any CaptionTranslator)?
 
     public init(
         session: EditSession, project: @escaping @MainActor () -> LoadedProject,
         takeBounds: @escaping @MainActor () -> [String: ClosedRange<HostTime>], canEdit: @escaping @MainActor () -> Bool,
         perform: @escaping @MainActor (EditStep) -> EditOutcome,
         applyStyle: @escaping @MainActor (NamedStyle, URL?) async -> EditOutcome, stylesFolder: URL, tomaStyleName: String,
-        makeID: @escaping @Sendable (String) -> String, isGesturing: @escaping @MainActor () -> Bool = { false }
+        makeID: @escaping @Sendable (String) -> String, isGesturing: @escaping @MainActor () -> Bool = { false },
+        translator: (any CaptionTranslator)? = nil
     ) {
         self.session = session
         self.project = project
@@ -51,16 +56,20 @@ import ProjectFormat
         self.tomaStyleName = tomaStyleName
         self.makeID = makeID
         self.isGesturing = isGesturing
+        self.translator = translator
     }
 
     /// `session` alone, as an editor without anything of its own: its project, the takes' bounds read from their events,
-    /// its `perform` and `applyStyle` (each an undo of its own), editable while the session is.
-    public init(session: EditSession, stylesFolder: URL, makeID: @escaping @Sendable (String) -> String) {
+    /// its `perform` and `applyStyle` (each an undo of its own), editable while the session is; `translator` translates.
+    public init(
+        session: EditSession, stylesFolder: URL, makeID: @escaping @Sendable (String) -> String,
+        translator: (any CaptionTranslator)? = nil
+    ) {
         self.init(
             session: session, project: { session.project }, takeBounds: { [:] },
             canEdit: { session.access == .editable }, perform: { session.perform($0, joiningBurst: false) },
             applyStyle: { await session.applyStyle($0, imageDirectory: $1, joiningBurst: false).outcome }, stylesFolder: stylesFolder,
-            tomaStyleName: "Toma's Style", makeID: makeID)
+            tomaStyleName: "Toma's Style", makeID: makeID, translator: translator)
     }
 }
 
@@ -70,7 +79,9 @@ import ProjectFormat
 /// Edit ▸ Undo and logged as gestures; and the answer waits for them to be on the disk (`EditSession.flushed`).
 ///
 /// Through the socket, `transcribe` and a `setBackground` with an image from outside the package are `notAvailable`: the
-/// app does them in its own windows, and no request names a file other than its package's. Every result says `via: app`.
+/// app does them in its own windows, and no request names a file other than its package's. `translateCaptions` is done:
+/// its translation is worked out first with the app's translator (`ControlEditor.translator`), off the main actor, on
+/// the editor's document, and then put as one step like the others. Every result says `via: app`.
 public enum ControlHandling {
     /// How many times a command is worked out again because the editor's document changed meanwhile (the user edits).
     static let attempts = 8
@@ -144,6 +155,8 @@ public enum ControlHandling {
             throw APIError(
                 .notAvailable,
                 "an image from outside the project is not brought in through Toma while it has the project open: choose it there (Background ▸ Image), or close it there first")
+        case let .translateCaptions(language, script):
+            return try await translate(language: language, script: script, editor: editor)
         default:
             break
         }
@@ -183,6 +196,42 @@ public enum ControlHandling {
                 try await settle(editor, line: line(of: session, after: before))
                 return result(command.name, changed: true, label: EditLabel.styleApply.rawValue, created: nil, session: session)
             }
+        }
+        throw APIError(.refused, "the project kept changing in Toma while the command was worked out: try it again")
+    }
+
+    /// `translateCaptions` in the editor: the translation worked out on its document with its translator, off the main
+    /// actor (`CaptionTranslationWork`: what it checks and what this Mac cannot do throws before anything changes), then
+    /// `CaptionCommands.setTranslation` on the editor's document as it is then, made again if the user edits meanwhile,
+    /// performed and waited for on the disk as every command is. The result says the command's warnings.
+    @MainActor private static func translate(
+        language: String, script: [ScriptCaption]?, editor: ControlEditor
+    ) async throws(APIError) -> CommandResult {
+        let session = editor.session
+        let document = session.document
+        let (translation, warnings) = try await CaptionTranslationWork.translation(
+            language: language, script: script, document: document, timeMap: TimeMap(sequence: document.sequence),
+            translator: editor.translator)
+        for _ in 0..<attempts {
+            let revision = session.revision
+            let document = session.document
+            // It encodes the document: off the main actor.
+            let step = await Task.detached { CaptionCommands.setTranslation(translation, in: document) }.value
+            // The user changed the document meanwhile: from the document as it is now.
+            guard session.revision == revision else { continue }
+            guard let step else {
+                return result("translateCaptions", changed: false, label: nil, created: nil, session: session, warnings: warnings)
+            }
+            // No `await` from here to `perform`: what was checked is what the step applies to.
+            try checkNotGesturing(editor)
+            let before = session.document.logSequence
+            guard editor.perform(step) != .refused else {
+                try checkEditable(editor)
+                throw APIError(.refused, "the change would leave a document Toma cannot draw")
+            }
+            try await settle(editor, line: line(of: session, after: before))
+            return result(
+                "translateCaptions", changed: true, label: step.label.rawValue, created: nil, session: session, warnings: warnings)
         }
         throw APIError(.refused, "the project kept changing in Toma while the command was worked out: try it again")
     }
@@ -273,10 +322,11 @@ public enum ControlHandling {
     }
 
     @MainActor private static func result(
-        _ command: String, changed: Bool, label: String?, created: String?, session: EditSession
+        _ command: String, changed: Bool, label: String?, created: String?, session: EditSession, warnings: [String] = []
     ) -> CommandResult {
         CommandResult(
             command: command, changed: changed, label: label, created: created,
-            duration: TimeMap(sequence: session.document.sequence).durationSeconds, undo: session.undoLabel?.rawValue, via: .app)
+            duration: TimeMap(sequence: session.document.sequence).durationSeconds, undo: session.undoLabel?.rawValue, via: .app,
+            warnings: warnings.isEmpty ? nil : warnings)
     }
 }

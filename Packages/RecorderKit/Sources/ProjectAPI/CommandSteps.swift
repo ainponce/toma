@@ -72,8 +72,9 @@ public enum CommandStep: Sendable {
     case step(EditStep, created: String?)
     /// The project already is as the command asks (a setter given the value it has): nothing to do, and no error.
     case unchanged
-    /// The command needs the session itself: `applyStyle` (its image comes into the package), `transcribe` and a
-    /// `setBackground` with an image from outside the package (imported first).
+    /// The command needs the session itself: `applyStyle` (its image comes into the package), `transcribe` and
+    /// `translateCaptions` (each worked out with an engine first: `TomaProject+Transcribe`, `TomaProject+Translate`), and
+    /// a `setBackground` with an image from outside the package (imported first).
     case needsSession
 }
 
@@ -147,8 +148,10 @@ public enum CommandSteps {
             // The app's `setBackground(_:blur:)` without a blur: the one step of `StyleCommands.set`.
             return StyleCommands.set(doc, "/style/background", background, label: .background).map { .step($0, created: nil) }
                 ?? .unchanged
-        case .applyStyle, .transcribe:
+        case .applyStyle, .transcribe, .translateCaptions:
             return .needsSession
+        case .removeCaptionTranslation:
+            return CaptionCommands.setTranslation(nil, in: doc).map { .step($0, created: nil) } ?? .unchanged
         case let .setCameraLayout(kind, side):
             return try setCameraLayout(kind, side: side, in: doc)
         case let .addTitleCard(at, title, subtitle):
