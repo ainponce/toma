@@ -43,4 +43,35 @@ enum TranscriptFixtures {
     static func captions(_ document: EditDocument, size: SIMD2<Int> = SIMD2(1920, 1080)) -> [Caption] {
         CaptionLines.captions(of: document, timeMap: TimeMap(sequence: document.sequence), outputSize: size)
     }
+
+    // MARK: - A second take and translations
+
+    /// A second take, whose source times count from the same `origin` (each take has its own clock).
+    static let otherTakeID = "take-002"
+
+    static func otherClip(_ number: Int, from: Double, to: Double) -> Clip {
+        Clip(id: "c-0000010\(number)", take: otherTakeID, start: source(from), end: source(to), speed: 1)
+    }
+
+    /// `document` with a second take of `words` in its transcript, played by `clips` after the sequence's.
+    static func withOtherTake(_ document: EditDocument, words: [TranscriptWord], clips: [Clip]) -> EditDocument {
+        var document = document
+        document.transcript?.takes.append(TranscriptTake(take: otherTakeID, track: "microphone-1", words: words))
+        document.sequence += clips
+        return document
+    }
+
+    static func segment(
+        _ text: String, from: Double, to: Double, take: String = takeID, by: TranslationSource = .device
+    ) -> TranslatedSegment {
+        TranslatedSegment(take: take, start: source(from), end: source(to), text: text, by: by)
+    }
+
+    /// `document` with its captions translated to `language` by `segments`.
+    static func translated(_ document: EditDocument, language: String = "en", _ segments: [TranslatedSegment]) -> EditDocument {
+        var document = document
+        document.captions.translation = CaptionTranslation(
+            from: document.transcript?.language ?? "es-MX", language: language, segments: segments)
+        return document
+    }
 }

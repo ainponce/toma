@@ -4,18 +4,20 @@ import CoreText
 import ProjectFormat
 
 /// The captions shown in a frame (phase 2 design §5.2, `captionStyle-1`), drawn over everything (§11, step 6): their
-/// lines as drawn (in capitals if the style asks), the word being said, the style, the transcript's language (which picks
-/// the system font's glyphs for it), the size of the font and the box of the text with Classic's padding, in pixels of
-/// the output. The compositor draws the texture `CaptionTextures` makes of it, one texel a pixel.
+/// lines as drawn (in capitals if the style asks), the word being said, the style, their language (the transcript's, or
+/// the translation's: it picks the system font's glyphs for it), the size of the font and the box of the text with
+/// Classic's padding, in pixels of the output. The compositor draws the texture `CaptionTextures` makes of it, one texel
+/// a pixel.
 ///
 /// Hashable by all of its fields (by hand: `CaptionStyle` is only `Equatable`), the key of its texture (`CaptionTextures`).
 public struct CaptionLayer: Hashable, Sendable {
     /// One or two lines, their words joined by a space.
     public var lines: [String]
-    /// The word being said, drawn in `style.highlightColor`; `nil` without the highlight (`style.highlight` false).
+    /// The word being said, drawn in `style.highlightColor`; `nil` without the highlight (`style.highlight` false, as it
+    /// is for translated captions).
     public var highlight: CaptionHighlight?
     public var style: CaptionStyle
-    /// BCP 47, the transcript's (`Transcript.language`).
+    /// BCP 47: the transcript's (`Transcript.language`), or with a translation, the captions' (`CaptionTranslation.language`).
     public var language: String
     /// Pixels of the output: the nominal size of `style.size` (`CaptionMetrics.fontSize`), smaller if the widest line
     /// would be wider than `CaptionMetrics.maxWidthFraction` of the output.
@@ -67,7 +69,9 @@ public struct CaptionHighlight: Hashable, Sendable {
 /// its size and box (`CaptionMetrics`, plan 2a decision 10), measured with CoreText in the font they are drawn in.
 ///
 /// None when the captions are hidden (`captions.show` false) or there is no transcript: a document of phase 1 draws as
-/// it did.
+/// it did. With a translation (`captions.translation`, subtítulos traducidos design) they are in its language, and the
+/// highlight is off for the drawing alone (its words are not the ones said; the style stored keeps it): every layer's
+/// `style.highlight` is false, as the layers of the same captions without it.
 struct CaptionScene: Sendable {
     /// The captions in output order, and where each is drawn (`nil` for one the system font cannot set).
     private let captions: [Caption]
@@ -82,8 +86,11 @@ struct CaptionScene: Sendable {
     }
 
     init(document: EditDocument, timeMap: TimeMap, outputSize: SIMD2<Int>) {
-        style = document.captions.style
-        language = document.transcript?.language ?? ""
+        let translation = document.captions.translation
+        var drawn = document.captions.style
+        if translation != nil { drawn.highlight = false }
+        style = drawn
+        language = translation?.language ?? document.transcript?.language ?? ""
         guard document.captions.show, document.transcript != nil, outputSize.x > 0, outputSize.y > 0 else {
             (captions, placements) = ([], [])
             return

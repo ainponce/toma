@@ -32,7 +32,9 @@ public struct Caption: Equatable, Sendable {
 }
 
 /// The captions drawn from the transcript, `captionLines-1` (phase 2 design §5.2): a pure function of the document over
-/// output time. Frozen: a change of rule is a new id.
+/// output time. Frozen: a change of rule is a new id. A document with a translation (`captions.translation`) draws its
+/// captions by `translatedCaptions-1` instead (`TranslatedCaptions`), through the same `captions(of:timeMap:outputSize:)`,
+/// so the picture, the timeline and the `.srt`/`.vtt` files show the same.
 public enum CaptionLines {
     public static let id = "captionLines-1"
     /// A gap between two words of at least this many ns starts a caption.
@@ -50,8 +52,13 @@ public enum CaptionLines {
         return (1, 24)
     }
 
+    /// The captions of `document` in output order: `captionLines-1`'s from the transcript's words, or with a translation,
+    /// `translatedCaptions-1`'s from its segments. `[]` without a transcript.
     public static func captions(of document: EditDocument, timeMap: TimeMap, outputSize: SIMD2<Int>) -> [Caption] {
         guard let transcript = document.transcript else { return [] }
+        if let translation = document.captions.translation {
+            return TranslatedCaptions.captions(of: document, translation: translation, timeMap: timeMap, outputSize: outputSize)
+        }
         let capacity = capacity(outputSize: outputSize)
         let locale = Locale(identifier: transcript.language)
         let uppercase = document.captions.style.uppercase
@@ -148,8 +155,9 @@ public enum CaptionLines {
         return max(best.first, second) <= capacity.characters ? best.breakAt : nil
     }
 
-    /// Whether the word ends a sentence: `.`, `?`, `!` or `…`, ignoring closing quotes and brackets after it.
-    private static func endsSentence(_ text: String) -> Bool {
+    /// Whether the word ends a sentence: `.`, `?`, `!` or `…`, ignoring closing quotes and brackets after it. The
+    /// sentences to translate (`TranslationUnits`) end so too.
+    static func endsSentence(_ text: String) -> Bool {
         let closers = CharacterSet(charactersIn: "\"'”’»)]}")
         var scalars = Substring(text).unicodeScalars
         while let last = scalars.last, closers.contains(last) { scalars.removeLast() }
@@ -157,7 +165,7 @@ public enum CaptionLines {
         return last == "." || last == "?" || last == "!" || last == "…"
     }
 
-    private static func added(_ a: Int64, _ b: Int64) -> Int64 {
+    static func added(_ a: Int64, _ b: Int64) -> Int64 {
         let (sum, overflow) = a.addingReportingOverflow(b)
         return overflow ? .max : sum
     }
