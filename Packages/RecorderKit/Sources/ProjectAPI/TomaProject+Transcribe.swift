@@ -29,7 +29,8 @@ extension TomaProject {
         let project = self.project, document = self.document
         let chosen: String
         if let language, !language.isEmpty {
-            chosen = language
+            // The Mac's rule (es-AR to es-MX), not the system's equivalent locale; a language with no model stays as asked.
+            chosen = SpeechLanguages.resolved(language, supported: await SpeechLanguages.supported()) ?? language
         } else if let language = document.transcript?.language, !language.isEmpty {
             chosen = Locale(identifier: language).identifier(.bcp47)
         } else if let language = await SpeechLanguages.defaultLanguage() {

@@ -338,3 +338,14 @@ func analyzerInputIsOnTheTimeline() async throws {
         #expect(try await rest.next() == nil)
     }
 }
+
+/// An explicit language goes through the same rule as the default one (es-AR and es-419 to es-MX, not the system's es-ES).
+@Test func anExplicitLanguageTakesTheRuleOfTheDefaultOne() {
+    let supported = ["es-CL", "es-ES", "es-MX", "es-US"]
+    #expect(SpeechLanguages.resolved("es-AR", supported: supported) == "es-MX")
+    #expect(SpeechLanguages.resolved("es-419", supported: supported) == "es-MX")
+    #expect(SpeechLanguages.resolved("es", supported: supported) == "es-ES")
+    #expect(SpeechLanguages.resolved("es_CL", supported: supported) == "es-CL")
+    #expect(SpeechLanguages.resolved("fr", supported: supported) == nil)
+    #expect(SpeechLanguages.resolved("es", supported: []) == nil)
+}

@@ -33,8 +33,10 @@ struct ScriptCommand: AsyncParsableCommand {
             guard !AgentCLI.withoutCues(script).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw APIError(.invalidCommand, "the script is empty")
             }
-            let request = ControlRequest(
-                op: .scriptSet, script: script, language: language ?? AgentCLI.detectLanguage(of: script))
+            let detected = AgentCLI.detectLanguage(of: script).map {
+                ScriptLanguage.regional(detected: $0, preferred: Locale.preferredLanguages)
+            }
+            let request = ControlRequest(op: .scriptSet, script: script, language: language ?? detected)
             let response = try await AgentCLI.send(request, timeout: .seconds(30))
             if let warning = response.warning { Terminal.error("warning: \(warning)") }
             AgentCLI.emit(response, output: output)
