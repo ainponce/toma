@@ -173,6 +173,24 @@ import Testing
         }
     }
 
+    /// The agent takes' ops are the app's, not an editor's: an editor refuses them and changes nothing.
+    @Test func anEditorRefusesTheAgentOps() async throws {
+        try await withTemporaryDirectory { dir in
+            let environment = APIFixtures.environment(in: dir)
+            let url = try await APIFixtures.package(in: dir).package.url
+            let session = try await EditSession.open(url, take: nil, context: environment.editContext)
+            let before = session.document
+            let editor = ControlEditor(session: session, stylesFolder: environment.stylesFolder, makeID: environment.makeID)
+            for request in AgentMessagesTests.agentRequests {
+                let response = await ControlHandling.handle(request, editor: editor)
+                #expect(response == .refused(APIError(.invalidCommand, "this needs Toma's agent takes")), "\(request.op)")
+            }
+            #expect(session.document == before)
+            #expect(session.undoLabel == nil)
+            await session.close()
+        }
+    }
+
     @Test func styleThroughTheAppIsTheRowStyle() async throws {
         try await withApp { dir, environment, app in
             let url = try await APIFixtures.package(in: dir).package.url

@@ -318,6 +318,158 @@ import Testing
             }
         }
     }
+
+    // MARK: - The agent takes (tomas dirigidas)
+
+    /// An app from before the agent takes cannot read their ops: its server answers as to anything that is not a request,
+    /// and `AgentControl` says to update Toma. The ops it knows still go through.
+    @Test func anAgentOpToAnOlderAppSaysToUpdateIt() async throws {
+        try await withShortDirectory { dir in
+            let environment = APIFixtures.environment(in: dir)
+            let seen = Mutex(0)
+            // What an older app's `ControlServer` answers: it reads the line with the ops it knows, or refuses it.
+            let server = ControlServer(path: environment.controlSocket) { request in
+                seen.withLock { $0 += 1 }
+                guard let line = try? ControlWire.line(request),
+                      (try? ControlWire.decode(OlderControlRequest.self, from: line.dropLast())) != nil
+                else { return .refused(APIError(.invalidCommand, "the request is not one of Toma's control socket")) }
+                return .done
+            }
+            try server.start()
+            defer { server.stop() }
+            for request in AgentMessagesTests.agentRequests {
+                let error = await agentError { _ = try await AgentControl.send(request, environment: environment, timeout: .seconds(5)) }
+                #expect(error == APIError(.notAvailable, "This Toma doesn't have agent takes. Update Toma."), "\(request.op)")
+            }
+            #expect(try await AgentControl.send(.ping, environment: environment, timeout: .seconds(5)) == .done)
+            #expect(seen.withLock { $0 } == AgentMessagesTests.agentRequests.count + 1)
+
+            // This server's own words for an op it does not know, an older one's too: said as an app too old.
+            let raw = try connected(to: environment.controlSocket)
+            defer { close(raw) }
+            let line = Array(#"{"op":"takeSomething","version":1}"#.utf8) + [0x0A]
+            _ = line.withUnsafeBytes { Darwin.write(raw, $0.baseAddress!, $0.count) }
+            let answer = try JSONDecoder().decode(ControlResponse.self, from: readAll(raw, within: .seconds(5)).prefix { $0 != 0x0A })
+            #expect(answer.error?.code == .invalidCommand)
+            #expect(throws: APIError(.notAvailable, "This Toma doesn't have agent takes. Update Toma.")) {
+                try AgentControl.checked(answer)
+            }
+            #expect(seen.withLock { $0 } == AgentMessagesTests.agentRequests.count + 1)
+        }
+    }
+
+    /// Cancelling a call stops its wait at once, also while the app takes long to answer (as it does for `takeWait`): it
+    /// throws `timedOut`, which `AgentControl` says as no answer in time.
+    @Test func cancellingACallStopsItsWait() async throws {
+        try await withShortDirectory { dir in
+            let environment = APIFixtures.environment(in: dir)
+            let arrived = Mutex(0), released = Mutex(false)
+            let server = ControlServer(path: environment.controlSocket) { _ in
+                arrived.withLock { $0 += 1 }
+                // Until the test lets go, 30 s at most.
+                let deadline = ContinuousClock.now + .seconds(30)
+                while !released.withLock({ $0 }), ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+                return .done
+            }
+            try server.start()
+            defer {
+                released.withLock { $0 = true }
+                server.stop()
+            }
+            let wait = ControlRequest(op: .takeWait, cue: "rep", timeout: 60)
+            let path = environment.controlSocket
+            let call = Task { await socketError { _ = try await ControlClient.send(wait, to: path, timeout: .seconds(60)) } }
+            try await eventually { arrived.withLock { $0 } == 1 }
+            var cancelled = ContinuousClock.now
+            call.cancel()
+            #expect(await call.value == .timedOut)
+            #expect(ContinuousClock.now - cancelled < .seconds(2))
+
+            let agent = Task { await agentError { _ = try await AgentControl.send(wait, environment: environment, timeout: .seconds(60)) } }
+            try await eventually { arrived.withLock { $0 } == 2 }
+            cancelled = ContinuousClock.now
+            agent.cancel()
+            #expect(await agent.value == APIError(.refused, "Toma didn't answer in time."))
+            #expect(ContinuousClock.now - cancelled < .seconds(2))
+
+            // Without a cancel, the call waits for its answer as before.
+            let answered = Task { try await ControlClient.send(wait, to: path, timeout: .seconds(10)) }
+            try await eventually { arrived.withLock { $0 } == 3 }
+            released.withLock { $0 = true }
+            #expect(try await answered.value == .done)
+        }
+    }
+
+    /// A call cancelled before it connects sends nothing.
+    @Test func aCallCancelledBeforeItConnectsSendsNothing() async throws {
+        try await withShortDirectory { dir in
+            let path = dir.appending(path: "control.sock")
+            let called = Mutex(0)
+            let server = ControlServer(path: path) { _ in
+                called.withLock { $0 += 1 }
+                return .done
+            }
+            try server.start()
+            defer { server.stop() }
+            let call = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return await socketError { _ = try await ControlClient.send(.ping, to: path) }
+            }
+            #expect(await call.value == .timedOut)
+            #expect(try await ControlClient.send(.ping, to: path).handled)
+            #expect(called.withLock { $0 } == 1)
+        }
+    }
+
+    /// `AgentControl` over the socket: no app, an app that does not answer, or not in time, each with what to do; the app's
+    /// answer as it is, and its error as it came.
+    @Test func agentControlSaysWhatToDo() async throws {
+        try await withShortDirectory { dir in
+            var environment = APIFixtures.environment(in: dir)
+            let status = AgentMessagesTests.status
+            #expect(await agentError { _ = try await AgentControl.send(.ping, environment: environment, timeout: .seconds(5)) }
+                == APIError(.notAvailable, "Toma isn't open. Open Toma and try again."))
+
+            // It closes every connection unanswered.
+            let deaf = ControlServer(path: environment.controlSocket, peerCheck: { _ in false }) { _ in .done }
+            try deaf.start()
+            let reset = await agentError { _ = try await AgentControl.send(.ping, environment: environment, timeout: .seconds(5)) }
+            deaf.stop()
+            #expect(reset?.code == .refused)
+            #expect(reset?.message.contains("errno \(ECONNRESET)") == true)
+
+            environment.controlSocket = dir.appending(path: "app.sock")
+            let app = ControlServer(path: environment.controlSocket) { request in
+                switch request.op {
+                case .takeStatus: return .agent(status: status)
+                case .takeStop: return .agent(project: "/tmp/Demo.toma")
+                case .takeWait:
+                    try? await Task.sleep(for: .seconds(2))
+                    return .done
+                case .pointerMove: return .refused(APIError(.notAvailable, "Toma needs Accessibility to move the pointer."))
+                default: return .refused(APIError(.invalidCommand, "this needs Toma's agent takes"))
+                }
+            }
+            try app.start()
+            defer { app.stop() }
+            #expect(try await AgentControl.send(ControlRequest(op: .takeStatus), environment: environment, timeout: .seconds(5))
+                == .agent(status: status))
+            #expect(try await AgentControl.send(ControlRequest(op: .takeStop), environment: environment, timeout: .seconds(5)).project
+                == "/tmp/Demo.toma")
+            let move = ControlRequest(op: .pointerMove, point: ControlPoint(x: 1, y: 2))
+            #expect(await agentError { _ = try await AgentControl.send(move, environment: environment, timeout: .seconds(5)) }
+                == APIError(.notAvailable, "Toma needs Accessibility to move the pointer."))
+            #expect(await agentError { _ = try await AgentControl.send(.ping, environment: environment, timeout: .seconds(5)) }
+                == APIError(.invalidCommand, "this needs Toma's agent takes"))
+            let started = ContinuousClock.now
+            let wait = ControlRequest(op: .takeWait, cue: "end", timeout: 1)
+            #expect(await agentError { _ = try await AgentControl.send(wait, environment: environment, timeout: .milliseconds(300)) }
+                == APIError(.refused, "Toma didn't answer in time."))
+            #expect(ContinuousClock.now - started >= .milliseconds(250))
+        }
+    }
 }
 
 // MARK: - Helpers
@@ -356,6 +508,33 @@ nonisolated(nonsending) func socketError(_ body: () async throws -> Void) async 
     } catch {
         return error as? ControlSocketError
     }
+}
+
+/// The `APIError` `body` throws, if it throws one.
+nonisolated(nonsending) private func agentError(_ body: () async throws -> Void) async -> APIError? {
+    do {
+        try await body()
+        return nil
+    } catch {
+        return error as? APIError
+    }
+}
+
+/// Waits until `condition` holds, 5 s at most.
+nonisolated(nonsending) private func eventually(_ condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !condition() {
+        guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+}
+
+/// A request as an app from before the agent takes reads it: only the ops it knows.
+private struct OlderControlRequest: Decodable {
+    enum Op: String, Decodable { case ping, apply, undo, redo, flush }
+    var version: Int?
+    var op: Op
+    var package: String?
 }
 
 /// A socket bound at `path` that never listens: what a crash leaves.

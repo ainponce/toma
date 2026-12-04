@@ -85,9 +85,12 @@ public enum ControlHandling {
     }
 
     /// The answer to `request` for `editor`, the editor of the package it names. `ping` and `flush` are always done;
-    /// `apply`, `undo` and `redo` are not handled while the editor cannot edit.
+    /// `apply`, `undo` and `redo` are not handled while the editor cannot edit. The agent takes' ops
+    /// (`Op.needsTheApp`) are the app's, not an editor's: refused.
     @MainActor public static func handle(_ request: ControlRequest, editor: ControlEditor) async -> ControlResponse {
         switch request.op {
+        case .scriptSet, .scriptHold, .scriptRelease, .takeStart, .takeStop, .takeStatus, .takeWait, .pointerMove, .pointerClick:
+            return .refused(APIError(.invalidCommand, "this needs Toma's agent takes"))
         case .ping:
             return .done
         case .flush:
