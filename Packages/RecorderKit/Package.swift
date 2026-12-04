@@ -50,7 +50,7 @@ let package = Package(
         // Phase 5's share links (milestone 5a): SigV4, the S3 client, the page and shares.json. No AppKit, no user text.
         .target(name: "Sharing", dependencies: ["ProjectFormat", "Analysis"]),
         // Shared by every test target; not a product. `Editing` for `MediaFixtures.imported`, which imports as the editor does.
-        .target(name: "RecorderKitTestSupport", dependencies: ["ProjectFormat", "Recording", "SyntheticCapture", "Editing"]),
+        .target(name: "RecorderKitTestSupport", dependencies: ["ProjectFormat", "Recording", "SyntheticCapture", "Editing", "Transcription"]),
         .executableTarget(
             name: "recorder-dev",
             dependencies: [

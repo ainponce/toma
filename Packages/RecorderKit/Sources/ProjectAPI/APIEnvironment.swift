@@ -26,6 +26,8 @@ public struct APIEnvironment: Sendable {
     public var makeID: @Sendable (String) -> String
     /// The transcription's engine: `SpeechTranscriberEngine` from macOS 26, none before.
     public var speech: (any SpeechEngine)?
+    /// What translates captions: `SystemCaptionTranslator` from macOS 26, none before.
+    public var translator: (any CaptionTranslator)?
     /// What cleans the voice before an export (`SystemVoiceIsolation`).
     public var isolator: any VoiceIsolating
     /// The edit journal's calls to the disk; the tests' fail.
@@ -34,7 +36,7 @@ public struct APIEnvironment: Sendable {
     public init(
         app: AppInfo, cachesRoot: URL, musicRoot: URL, stylesFolder: URL, projectsFolder: URL, controlSocket: URL,
         now: @escaping @Sendable () -> Date, makeID: @escaping @Sendable (String) -> String, speech: (any SpeechEngine)?,
-        isolator: any VoiceIsolating
+        isolator: any VoiceIsolating, translator: (any CaptionTranslator)? = nil
     ) {
         self.app = app
         self.cachesRoot = cachesRoot
@@ -46,6 +48,7 @@ public struct APIEnvironment: Sendable {
         self.makeID = makeID
         self.speech = speech
         self.isolator = isolator
+        self.translator = translator
     }
 
     /// The app's folders, each replaced by its variable when it is set (plan 4b decision 13): `TOMA_CACHES_ROOT`,
@@ -62,7 +65,14 @@ public struct APIEnvironment: Sendable {
             return URL(fileURLWithPath: (value as NSString).expandingTildeInPath, isDirectory: isDirectory)
         }
         let speech: (any SpeechEngine)?
-        if #available(macOS 26, *) { speech = SpeechTranscriberEngine() } else { speech = nil }
+        let translator: (any CaptionTranslator)?
+        if #available(macOS 26, *) {
+            speech = SpeechTranscriberEngine()
+            translator = SystemCaptionTranslator()
+        } else {
+            speech = nil
+            translator = nil
+        }
         return APIEnvironment(
             app: AppInfo(name: "toma", version: ProjectAPI.version),
             cachesRoot: folder("TOMA_CACHES_ROOT", ProjectCaches.defaultRoot),
@@ -72,7 +82,7 @@ public struct APIEnvironment: Sendable {
             controlSocket: folder("TOMA_CONTROL_SOCKET", defaultControlSocket, isDirectory: false),
             now: { Date() },
             makeID: { prefix in prefix + String(format: "%08x", UInt32.random(in: .min ... .max)) },
-            speech: speech, isolator: SystemVoiceIsolation())
+            speech: speech, isolator: SystemVoiceIsolation(), translator: translator)
     }
 
     /// `~/Movies/Toma`, as the app's `ProjectFolder.defaultURL(appName: "Toma")` has it (`AppSupport` is not a
