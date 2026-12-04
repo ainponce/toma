@@ -163,7 +163,10 @@ actor MCPServer {
                     + "the app; times in seconds of the output as it plays then), undo and redo, and export it with "
                     + "export_video (with background: true and export_status when it may take more than a minute). "
                     + "Paths are absolute or from the server's working directory; an export never goes inside a .toma "
-                    + "package."),
+                    + "package. With Toma open, an agent can also drive a take: script_set loads the teleprompter's script "
+                    + "(its [[cues]] are not shown), take_start records, take_wait waits for the voice to reach a cue "
+                    + "(call it again if it says reached: false), pointer_move and pointer_click move the pointer, and "
+                    + "take_stop gives the take's package to edit."),
         ])
     }
 
