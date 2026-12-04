@@ -61,6 +61,13 @@ public enum SpeechLanguages {
         return supported.contains("en-US") ? "en-US" : first
     }
 
+    /// The one of `supported` that transcribes `language`, by the rule of `defaultLanguage(preferred:supported:)` (es-AR and
+    /// es-419 go to es-MX), never another language: `nil` when none of `supported` is of its language. The system's own
+    /// `supportedLocale(equivalentTo:)` is not used: it takes es, es-419 and es-AR all to es-ES.
+    public static func resolved(_ language: String, supported: [String]) -> String? {
+        closest(to: bcp47(language), in: Array(Set(supported.map(bcp47))).sorted())
+    }
+
     /// `defaultLanguage(preferred:supported:)` with the Mac's preferred languages.
     public static func defaultLanguage() async -> String? {
         guard #available(macOS 26, *) else { return nil }
