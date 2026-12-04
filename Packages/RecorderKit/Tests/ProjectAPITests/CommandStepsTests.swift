@@ -46,6 +46,15 @@ private struct Steps {
 
 private func ns(_ seconds: Double) -> Int64 { APIFixtures.ns(seconds) }
 
+/// A translation of `document`'s first word.
+private func translation(of document: EditDocument) throws -> CaptionTranslation {
+    let take = try unwrap(document.transcript?.takes.first, "a transcript")
+    let word = try unwrap(take.words.first, "a word")
+    return CaptionTranslation(
+        from: "es-MX", language: "en",
+        segments: [TranslatedSegment(take: take.take, start: word.start, end: word.end, text: "One", by: .device)])
+}
+
 private func applied(_ step: EditStep?, to document: EditDocument) throws -> EditDocument {
     try document.applying(try unwrap(step, "step").changes)
 }
@@ -77,6 +86,7 @@ private func withZoomAndMusic(_ document: EditDocument) throws -> (EditDocument,
         var rect = AnnotationDefaults.rect(for: text, aspect: nil, spaceAspect: 16.0 / 9)
         (rect.x, rect.y) = (0.5 - rect.width / 2, 0.5 - rect.height / 2)
         let background = Background.color(RGBA(0.1, 0.2, 0.3, 1))
+        let translated = try applied(CaptionCommands.setTranslation(translation(of: doc), in: doc), to: doc)
 
         // The command, the document it is given, and the call the app's gesture makes with ids that count from 1.
         let cases: [(ProjectCommand, EditDocument, ((String) -> String) -> EditStep?)] = [
@@ -109,6 +119,7 @@ private func withZoomAndMusic(_ document: EditDocument) throws -> (EditDocument,
             (.removeMusic, full, { _ in MusicCommands.delete(full, id: musicID) }),
             (.setTitle("Demo"), doc, { _ in InfoCommands.setTitle(doc, "Demo") }),
             (.setSummary("Resumen"), doc, { _ in InfoCommands.setSummary(doc, "Resumen") }),
+            (.removeCaptionTranslation, translated, { _ in CaptionCommands.setTranslation(nil, in: translated) }),
         ]
         for (command, document, app) in cases {
             let ids = APIFixtures.IDs()
@@ -199,7 +210,7 @@ private func withZoomAndMusic(_ document: EditDocument) throws -> (EditDocument,
         let commands: [ProjectCommand] = [
             .setAspect(doc.aspect), .setBackground(doc.style.background), .setCameraLayout(doc.camera.layout.kind, side: nil),
             .setAutoZoom(enabled: doc.zoom.auto.enabled, followsFocus: doc.zoom.auto.followsFocus), .setTitle(""), .setSummary("  "),
-            .removeMusic,
+            .removeMusic, .removeCaptionTranslation,
         ]
         for command in commands {
             #expect(try s.step(command).isUnchanged, "\(command.name)")
@@ -211,6 +222,12 @@ private func withZoomAndMusic(_ document: EditDocument) throws -> (EditDocument,
         if case .needsSession = try s.step(.applyStyle(id: "toma")) {} else { Issue.record("applyStyle") }
         if case .needsSession = try s.step(.setBackground(.image(file: "/tmp/back.png"))) {} else { Issue.record("an outside image") }
         if case .needsSession = try s.step(.transcribe(language: nil, replace: false)) {} else { Issue.record("transcribe") }
+        // Translating is worked out with a translator first (`TomaProject+Translate`); taking it away is a step.
+        if case .needsSession = try s.step(.translateCaptions(language: "en", script: nil)) {} else { Issue.record("translateCaptions") }
+        let translated = try applied(CaptionCommands.setTranslation(translation(of: doc), in: doc), to: doc)
+        let removal = try #require(try s.step(.removeCaptionTranslation, on: translated).editStep)
+        #expect(removal.label == .captionsTranslation && removal.target == "/captions/translation")
+        #expect(try translated.applying(removal.changes) == doc)
     }
 }
 

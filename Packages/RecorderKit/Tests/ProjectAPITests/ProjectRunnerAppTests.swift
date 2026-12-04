@@ -7,6 +7,7 @@ import ProjectFormat
 import RecorderKitTestSupport
 import Synchronization
 import Testing
+import Transcription
 @testable import ProjectAPI
 
 /// The command line and the app on the same project (fases 4 y 5 design §6.4; plan 4b, Task A6, Review Focus 1): while
@@ -170,6 +171,65 @@ import Testing
             #expect(background.results.count == 1 && background.failedIndex == 1)
             #expect(session.document.style == before.style)
             await app.close()
+        }
+    }
+
+    /// Puntos a vigilar 5: with the project open in Toma, `translateCaptions` is done by the app, with its translator, as
+    /// without it: the same translation, one step its Edit ▸ Undo undoes, and the warnings.
+    @Test func translateThroughTheAppIsTheSameStep() async throws {
+        let translator = FakeCaptionTranslator()
+        try await withApp(translator: translator) { dir, environment, app in
+            let url = try await APIFixtures.transcribed(in: dir, environment: environment)
+            let session = try await app.open(url)
+            let document = session.document
+            let script = [
+                ScriptCaption(said: "Uno dos tres cuatro cinco seis siete ocho nueve diez once doce.", caption: "One to twelve."),
+                ScriptCaption(said: "Esto no se dijo.", caption: "Not said."),
+            ]
+            let expected = try await CaptionTranslationWork.translation(
+                language: "en", script: script, document: document, timeMap: TimeMap(sequence: document.sequence),
+                translator: FakeCaptionTranslator())
+
+            let batch = await ProjectRunner.apply([.translateCaptions(language: "en", script: script)], to: url, environment: environment)
+            #expect(batch.error == nil, "\(String(describing: batch.error))")
+            let result = try #require(batch.results.first)
+            #expect(result.via == .app && result.changed && result.label == "captions.translation")
+            #expect(result.warnings == expected.warnings && result.warnings?.count == 2)
+            #expect(session.document.captions.translation == expected.translation)
+            #expect(!session.hasUnsavedChanges)
+            #expect(translator.calls.count == 1)
+            // The same again changes nothing; taking it away is a step too.
+            let again = await ProjectRunner.apply([.translateCaptions(language: "en", script: script)], to: url, environment: environment)
+            #expect(again.results.first?.changed == false && again.results.first?.via == .app)
+            let removed = await ProjectRunner.apply([.removeCaptionTranslation], to: url, environment: environment)
+            #expect(removed.results.first?.changed == true && session.document.captions.translation == nil)
+            // Its Edit ▸ Undo undoes each, one at a time.
+            #expect(session.undoLabel == .captionsTranslation)
+            #expect(session.undo() == .applied)
+            #expect(session.document.captions.translation == expected.translation)
+            #expect(session.undoLabel == .captionsTranslation)
+            #expect(session.undo() == .applied)
+            #expect(session.document.captions == document.captions && session.document.transcript == document.transcript)
+            await app.close()
+        }
+    }
+
+    /// Without a translator in the app (before macOS 26), or a pair the Mac does not have, nothing changes.
+    @Test func translateThroughTheAppWithoutTheLanguageIsNotAvailable() async throws {
+        try await withTemporaryDirectory { dir in
+            let environment = APIFixtures.environment(in: dir)
+            let url = try await APIFixtures.transcribed(in: dir, environment: environment)
+            let session = try await EditSession.open(url, take: nil, context: environment.editContext)
+            let before = session.document, revision = session.revision, undo = session.undoLabel
+            for translator in [nil, FakeCaptionTranslator(status: .downloadable)] as [FakeCaptionTranslator?] {
+                let editor = ControlEditor(
+                    session: session, stylesFolder: environment.stylesFolder, makeID: environment.makeID, translator: translator)
+                let response = await ControlHandling.apply([.translateCaptions(language: "en", script: nil)], editor: editor)
+                #expect(response.handled && response.failedIndex == 0 && response.error?.code == .notAvailable)
+                #expect(translator?.calls.isEmpty ?? true)
+            }
+            #expect(session.document == before && session.revision == revision && session.undoLabel == undo)
+            await session.close()
         }
     }
 
@@ -421,12 +481,12 @@ final class SlowWrites: Sendable {
 
     init(environment: APIEnvironment) {
         let shared = Shared()
-        let stylesFolder = environment.stylesFolder, makeID = environment.makeID
+        let stylesFolder = environment.stylesFolder, makeID = environment.makeID, translator = environment.translator
         self.environment = environment
         self.shared = shared
         server = ControlServer(path: environment.controlSocket) { request in
             shared.note(request.op)
-            return await TestApp.answer(request, shared: shared, stylesFolder: stylesFolder, makeID: makeID)
+            return await TestApp.answer(request, shared: shared, stylesFolder: stylesFolder, makeID: makeID, translator: translator)
         }
     }
 
@@ -446,25 +506,29 @@ final class SlowWrites: Sendable {
     }
 
     private static func answer(
-        _ request: ControlRequest, shared: Shared, stylesFolder: URL, makeID: @escaping @Sendable (String) -> String
+        _ request: ControlRequest, shared: Shared, stylesFolder: URL, makeID: @escaping @Sendable (String) -> String,
+        translator: (any CaptionTranslator)?
     ) async -> ControlResponse {
         if request.op == .ping { return .done }
         guard let id = try? ControlHandling.packageID(request.package),
               let session = shared.all.first(where: { ControlPackageID(url: $0.packageURL) == id && $0.access == .editable })
         else { return .notHandled }
-        return await ControlHandling.handle(request, editor: ControlEditor(session: session, stylesFolder: stylesFolder, makeID: makeID))
+        let editor = ControlEditor(session: session, stylesFolder: stylesFolder, makeID: makeID, translator: translator)
+        return await ControlHandling.handle(request, editor: editor)
     }
 }
 
-/// `body` with a temporary folder, the API's environment of it with its control socket at a short path, and a test app
-/// listening there.
+/// `body` with a temporary folder, the API's environment of it with its control socket at a short path (and `translator`),
+/// and a test app listening there, which translates with it.
 @MainActor private func withApp(
-    journalIO: EditJournalIO = .system, stoppedClock: Bool = false, _ body: (URL, APIEnvironment, TestApp) async throws -> Void
+    journalIO: EditJournalIO = .system, stoppedClock: Bool = false, translator: (any CaptionTranslator)? = nil,
+    _ body: (URL, APIEnvironment, TestApp) async throws -> Void
 ) async throws {
     try await withTemporaryDirectory { dir in
         try await withShortDirectory { short in
             var environment = APIFixtures.environment(in: dir, journalIO: journalIO, stoppedClock: stoppedClock)
             environment.controlSocket = short.appending(path: "control.sock")
+            environment.translator = translator
             let app = TestApp(environment: environment)
             try app.server.start()
             defer { app.server.stop() }

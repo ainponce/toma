@@ -291,6 +291,23 @@
       ],
       "type" : "object"
     },
+    "removeCaptionTranslation" : {
+      "description" : "Shows the captions in the language spoken again: the translation goes.",
+      "examples" : [
+        {
+          "command" : "removeCaptionTranslation"
+        }
+      ],
+      "properties" : {
+        "command" : {
+          "const" : "removeCaptionTranslation"
+        }
+      },
+      "required" : [
+        "command"
+      ],
+      "type" : "object"
+    },
     "removeFillers" : {
       "description" : "Cuts the filler words of the transcript (\"um\", \"eh\"…).",
       "examples" : [
@@ -742,6 +759,66 @@
       ],
       "type" : "object"
     },
+    "translateCaptions" : {
+      "description" : "Shows the captions in another language than the one spoken; the transcript stays as it is. Without `script`, this Mac translates the transcript's sentences (never downloads a language). With it, each paragraph's `caption` shows while its `said` is heard, and what is said outside the script (3 words or more) is translated on this Mac. It replaces the translation there is; warnings say what was not heard.",
+      "examples" : [
+        {
+          "command" : "translateCaptions",
+          "language" : "en"
+        },
+        {
+          "command" : "translateCaptions",
+          "language" : "en",
+          "script" : [
+            {
+              "caption" : "This is the sales panel.",
+              "said" : "Este es el panel de ventas."
+            },
+            {
+              "caption" : "Here you see this week's orders.",
+              "said" : "Acá se ven los pedidos de la semana."
+            }
+          ]
+        }
+      ],
+      "properties" : {
+        "command" : {
+          "const" : "translateCaptions"
+        },
+        "language" : {
+          "description" : "The captions' language, BCP 47 (en, pt-BR): another than the transcript's.",
+          "type" : "string"
+        },
+        "script" : {
+          "description" : "The script's paragraphs, in order, with their translation: 1 to 2000.",
+          "items" : {
+            "properties" : {
+              "caption" : {
+                "description" : "What the captions show while it is heard, in `language`; \"\" for none. Up to 2000 characters (grapheme clusters); a longer one is cut.",
+                "type" : "string"
+              },
+              "said" : {
+                "description" : "What is said, in the transcript's language: not empty.",
+                "type" : "string"
+              }
+            },
+            "required" : [
+              "said",
+              "caption"
+            ],
+            "type" : "object"
+          },
+          "maxItems" : 2000,
+          "minItems" : 1,
+          "type" : "array"
+        }
+      },
+      "required" : [
+        "command",
+        "language"
+      ],
+      "type" : "object"
+    },
     "trimEnd" : {
       "description" : "Deletes the output from `from` to its end.",
       "examples" : [
@@ -862,6 +939,12 @@
     },
     {
       "$ref" : "#/$defs/transcribe"
+    },
+    {
+      "$ref" : "#/$defs/translateCaptions"
+    },
+    {
+      "$ref" : "#/$defs/removeCaptionTranslation"
     }
   ],
   "properties" : {
@@ -889,7 +972,9 @@
         "removeMusic",
         "setTitle",
         "setSummary",
-        "transcribe"
+        "transcribe",
+        "translateCaptions",
+        "removeCaptionTranslation"
       ],
       "type" : "string"
     }

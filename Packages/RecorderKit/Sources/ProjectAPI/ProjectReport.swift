@@ -30,6 +30,9 @@ public struct ProjectReport: Codable, Equatable, Sendable {
     public var style: StyleReport
     public var music: [MusicReport]
     public var transcript: TranscriptSummary?
+    /// What the captions are in that the transcript does not say: their translation. `nil` (left out of the JSON) while
+    /// they are in the language spoken.
+    public var captions: CaptionsReport?
     /// What the project is in that what is shown here does not say, in English, a sentence each: a take still being
     /// recorded, an edit document Toma sets aside or opens read-only. `nil` (left out of the JSON) with nothing to say.
     public var warnings: [String]?
@@ -38,7 +41,7 @@ public struct ProjectReport: Codable, Equatable, Sendable {
         path: String, name: String, mode: TomaProject.Mode, formatVersion: Int, documentVersion: Int?, info: ProjectInfo?,
         duration: Double, frameRate: Int, aspect: String, takes: [TakeReport], sequence: [ClipReport], markers: [MarkerReport],
         chapters: [ChapterReport], zoom: ZoomReport, style: StyleReport, music: [MusicReport], transcript: TranscriptSummary?,
-        warnings: [String]? = nil
+        warnings: [String]? = nil, captions: CaptionsReport? = nil
     ) {
         self.path = path
         self.name = name
@@ -57,6 +60,7 @@ public struct ProjectReport: Codable, Equatable, Sendable {
         self.style = style
         self.music = music
         self.transcript = transcript
+        self.captions = captions
         self.warnings = warnings
     }
 }
@@ -251,6 +255,34 @@ public struct TranscriptSummary: Codable, Equatable, Sendable {
     }
 }
 
+/// The captions, when they are not the transcript's words: `ProjectReport.captions`.
+public struct CaptionsReport: Codable, Equatable, Sendable {
+    public var translation: TranslationReport
+
+    public init(translation: TranslationReport) {
+        self.translation = translation
+    }
+}
+
+/// The captions' translation (`captions.translation` of the document, subtítulos traducidos design).
+public struct TranslationReport: Codable, Equatable, Sendable {
+    /// The captions' language, BCP 47.
+    public var language: String
+    /// The transcript's language when it was translated.
+    public var from: String
+    /// How many segments it has.
+    public var segments: Int
+    /// How many of them are the script's translation (`by: script`); the rest were translated on the Mac.
+    public var script: Int
+
+    public init(language: String, from: String, segments: Int, script: Int) {
+        self.language = language
+        self.from = from
+        self.segments = segments
+        self.script = script
+    }
+}
+
 /// The transcript (`toma transcript`, `get_transcript`): the text the output says, and every word.
 public struct TranscriptReport: Codable, Equatable, Sendable {
     public var language: String
@@ -381,6 +413,16 @@ enum Reports {
         document.transcript.map { transcript in
             TranscriptSummary(
                 language: transcript.language, words: transcript.takes.reduce(0) { $0 + $1.words.count }, takes: transcript.takes.count)
+        }
+    }
+
+    /// The captions' translation, if they have one.
+    static func captions(_ document: EditDocument) -> CaptionsReport? {
+        document.captions.translation.map { translation in
+            CaptionsReport(
+                translation: TranslationReport(
+                    language: translation.language, from: translation.from, segments: translation.segments.count,
+                    script: translation.segments.reduce(0) { $0 + ($1.by == .script ? 1 : 0) }))
         }
     }
 

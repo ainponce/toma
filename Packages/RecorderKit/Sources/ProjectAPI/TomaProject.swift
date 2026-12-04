@@ -202,7 +202,7 @@ import ProjectFormat
             zoom: Reports.zoom(document, map: map),
             style: StyleReport(style: (try? JSONValue(encoding: document.style)) ?? .null, cameraLayout: document.camera.layout.kind.rawValue),
             music: Reports.music(document), transcript: Reports.transcriptSummary(document),
-            warnings: warnings.isEmpty ? nil : warnings)
+            warnings: warnings.isEmpty ? nil : warnings, captions: Reports.captions(document))
     }
 
     /// The transcript, every word with where the output says it; `nil` without one.
@@ -225,6 +225,9 @@ import ProjectFormat
         try checkCanEdit()
         if case let .transcribe(language, replace) = command {
             return try await runTranscription(language: language, replace: replace)
+        }
+        if case let .translateCaptions(language, script) = command {
+            return try await runTranslation(language: language, script: script)
         }
         // Before the session opens, which may write: a command that fails or changes nothing never opens it.
         if case let .editing(project, document) = storage, try await !changes(command, project: project, document: document) {
@@ -391,15 +394,17 @@ import ProjectFormat
 
     // MARK: - Private
 
-    /// `perform` of `step`, waited for on the disk.
-    func perform(_ step: EditStep, command: String, created: String?, in session: EditSession) async throws -> CommandResult {
+    /// `perform` of `step`, waited for on the disk; its result says `warnings` too.
+    func perform(
+        _ step: EditStep, command: String, created: String?, in session: EditSession, warnings: [String] = []
+    ) async throws -> CommandResult {
         let reopened = session.reopenings
         guard session.perform(step) != .refused else {
             try checkEditable(session)
             throw APIError(.refused, "the change would leave a document Toma cannot draw")
         }
         try await settle(session, reopened: reopened)
-        return result(command, changed: true, label: step.label.rawValue, created: created)
+        return result(command, changed: true, label: step.label.rawValue, created: created, warnings: warnings)
     }
 
     /// Waits for what the session handed to the disk (an upgrade to version 3 included) and says what kept it from being
@@ -576,14 +581,15 @@ import ProjectFormat
         return read
     }
 
-    func result(_ command: String, changed: Bool, label: String?, created: String?) -> CommandResult {
+    /// The result of `command`, with what the opening set aside (told once, by the first result after it) and then
+    /// `warnings`, the command's own.
+    func result(_ command: String, changed: Bool, label: String?, created: String?, warnings own: [String] = []) -> CommandResult {
         let undo: String? = switch storage {
         case let .edit(session): session.undoLabel?.rawValue
         case .editing: diskHistory.undo?.rawValue
         case .read: nil
         }
-        // What the opening set aside is told once, by the first result after it.
-        let warnings = openingWarnings
+        let warnings = openingWarnings + own
         openingWarnings = []
         return CommandResult(
             command: command, changed: changed, label: label, created: created,

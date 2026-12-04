@@ -257,3 +257,34 @@ import Testing
     // And back.
     #expect(try ProjectJSON.decoder().decode(ProjectReport.self, from: Data(text.utf8)) == report)
 }
+
+/// `captions.translation` (subtítulos traducidos design, "Informes"): only when the captions have one, with how many of
+/// its segments came from the script.
+@MainActor @Test func theCaptionsTranslationIsReported() async throws {
+    try await withTemporaryDirectory { dir in
+        var environment = APIFixtures.environment(in: dir)
+        environment.translator = FakeCaptionTranslator()
+        let url = try await APIFixtures.transcribed(in: dir, environment: environment)
+        let project = try await TomaProject.open(url, mode: .edit, environment: environment)
+        #expect(await project.report().captions == nil)
+        _ = try await project.apply(.translateCaptions(language: "en", script: nil))
+        #expect(
+            await project.report().captions
+                == CaptionsReport(translation: TranslationReport(language: "en", from: "es-MX", segments: 2, script: 0)))
+        // What the transcript report says stays in the language spoken.
+        #expect(project.transcriptReport()?.language == "es-MX")
+        await project.close()
+    }
+    let captions = CaptionsReport(translation: TranslationReport(language: "en", from: "es-MX", segments: 42, script: 30))
+    let text = String(decoding: try ProjectJSON.encoder().encode(captions), as: UTF8.self)
+    #expect(text == """
+        {
+          "translation" : {
+            "from" : "es-MX",
+            "language" : "en",
+            "script" : 30,
+            "segments" : 42
+          }
+        }
+        """)
+}

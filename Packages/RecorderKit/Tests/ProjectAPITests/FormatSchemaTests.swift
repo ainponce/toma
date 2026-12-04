@@ -198,11 +198,12 @@ import Testing
 }
 
 /// Each example of `CommandSchema` but `transcribe` (no engine in the tests) and `applyStyle` (the style of a library),
-/// applied in turn by `TomaProject` to a project of 70 s: the document after each, and `edit.json` once closed, are
-/// documents the schema accepts.
+/// applied in turn by `TomaProject` to a project of 70 s, its captions translated by a translator of the test's: the
+/// document after each, and `edit.json` once closed, are documents the schema accepts.
 @MainActor @Test func everyCommandLeavesADocumentTheSchemaAccepts() async throws {
     try await withTemporaryDirectory { dir in
-        let environment = APIFixtures.environment(in: dir)
+        var environment = APIFixtures.environment(in: dir)
+        environment.translator = FakeCaptionTranslator()
         let url = try await FormatDocs.longProject(in: dir, environment: environment)
         let project = try await TomaProject.open(url, mode: .edit, environment: environment)
         var agreement = try ReaderAgreement.document()

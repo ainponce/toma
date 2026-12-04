@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import Analysis
 import Foundation
 import ProjectFormat
 import Render
@@ -85,12 +86,17 @@ public enum ProjectCommand: Codable, Equatable, Sendable {
     case addMusic(theme: String, volume: Double?), removeMusic
     case setTitle(String), setSummary(String)
     case transcribe(language: String?, replace: Bool)
+    /// The captions in `language`: translated on this Mac without `script`; with it, each paragraph's `caption` shown
+    /// while its `said` is heard (subtítulos traducidos design).
+    case translateCaptions(language: String, script: [ScriptCaption]?)
+    case removeCaptionTranslation
 
     /// Every command's name, in the order of the cases: the `command` of its JSON.
     public static let names = [
         "cut", "trimStart", "trimEnd", "setSpeed", "removeFillers", "shortenPauses", "addZoom", "removeZoom",
         "setAutoZoom", "addMarker", "renameMarker", "removeMarker", "setAspect", "setBackground", "applyStyle",
         "setCameraLayout", "addTitleCard", "addText", "addMusic", "removeMusic", "setTitle", "setSummary", "transcribe",
+        "translateCaptions", "removeCaptionTranslation",
     ]
 
     /// The `command` of its JSON.
@@ -119,6 +125,8 @@ public enum ProjectCommand: Codable, Equatable, Sendable {
         case .setTitle: "setTitle"
         case .setSummary: "setSummary"
         case .transcribe: "transcribe"
+        case .translateCaptions: "translateCaptions"
+        case .removeCaptionTranslation: "removeCaptionTranslation"
         }
     }
 
@@ -196,6 +204,14 @@ public enum ProjectCommand: Codable, Equatable, Sendable {
         case "transcribe":
             let f = try fields(["language", "replace"])
             self = .transcribe(language: try f.optionalString("language"), replace: try f.optionalBool("replace") ?? false)
+        case "translateCaptions":
+            let f = try fields(["language", "script"])
+            var script: [ScriptCaption]?
+            if let value = f.value("script") { script = try Self.script(value) }
+            self = .translateCaptions(language: try f.string("language"), script: script)
+        case "removeCaptionTranslation":
+            _ = try fields([])
+            self = .removeCaptionTranslation
         default:
             throw APIError(.invalidCommand, "there is no command “\(name)”; the commands are \(Self.names.joined(separator: ", "))")
         }
@@ -250,6 +266,24 @@ public enum ProjectCommand: Codable, Equatable, Sendable {
         default:
             throw APIError(.invalidCommand, "setBackground: background.type is \(kinds)")
         }
+    }
+
+    /// The `script` of `translateCaptions`, read as strictly as a command: an array of objects, each with the strings
+    /// `said` and `caption` and nothing else. What they hold is checked as the command is worked out
+    /// (`CaptionTranslationWork`).
+    static func script(_ json: JSONValue) throws(APIError) -> [ScriptCaption] {
+        guard case let .array(items) = json else {
+            throw APIError(.invalidCommand, "translateCaptions: script is an array of {\"said\", \"caption\"}")
+        }
+        var script: [ScriptCaption] = []
+        for (index, item) in items.enumerated() {
+            guard case let .object(object) = item else {
+                throw APIError(.invalidCommand, "translateCaptions: script[\(index)] is an object {\"said\", \"caption\"}")
+            }
+            let f = try CommandFields("translateCaptions", object, keys: ["said", "caption"], key: "script[\(index)]")
+            script.append(ScriptCaption(said: try f.string("said"), caption: try f.string("caption")))
+        }
+        return script
     }
 
     /// The commands of `data`: one JSON object, or an array of them, in order.
@@ -333,6 +367,13 @@ public enum ProjectCommand: Codable, Equatable, Sendable {
         case let .transcribe(language, replace):
             put("language", language.map(JSONValue.string))
             put("replace", .bool(replace))
+        case let .translateCaptions(language, script):
+            put("language", .string(language))
+            put("script", script.map { items in
+                .array(items.map { .object(["said": .string($0.said), "caption": .string($0.caption)]) })
+            })
+        case .removeCaptionTranslation:
+            break
         }
         return .object(object)
     }

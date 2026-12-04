@@ -54,8 +54,8 @@ struct ProjectInfoTool: MCPTool {
     let description = """
         Describes a Toma project as it is on disk: title and summary, duration and frame rate, aspect, the takes and \
         their tracks, the sequence of clips, markers and chapters, zoom (automatic and blocks, with ids), style, camera, \
-        music and whether it has a transcript. Times are seconds of the output as it plays now (and nanoseconds of the \
-        recording). Never changes the project.
+        music, whether it has a transcript and the captions' translation if they have one. Times are seconds of the \
+        output as it plays now (and nanoseconds of the recording). Never changes the project.
         """
     var inputSchema: JSONValue { MCPSchema.object(["project": MCPSchema.project], required: ["project"]) }
     var annotations: JSONValue? { MCPSchema.annotations("Describe a Toma project", readOnly: true) }
