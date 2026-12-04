@@ -36,6 +36,17 @@ final class TeleprompterSetting {
         store.settings = settings
     }
 
+    /// An agent's script (`scriptSet`), as written, its cue marks in it, followed in `language` (`nil`: Captions'): the
+    /// teleprompter and Follow the Voice on.
+    func replace(script: String, language: String?) {
+        update { settings in
+            settings.script = script
+            settings.language = language
+            settings.isOn = true
+            settings.followsVoice = true
+        }
+    }
+
     /// Whether it shows, for a switch.
     var isOn: Binding<Bool> {
         Binding(get: { self.value.isOn }, set: { isOn in self.update { $0.isOn = isOn } })
@@ -64,6 +75,11 @@ final class TeleprompterSetting {
 /// it reads and writes that one, not the settings' (plan 3d, decision 11); it gives the script each take saves into its
 /// project (`RecordingController.scriptToSave`). It is never key, except while its script is edited, which ends as
 /// `TeleprompterRules` says.
+///
+/// An agent drives it (tomas dirigidas): it sets the script (`setScript`), whose cue marks (`[[name]]`, `ScriptCues`) are
+/// never shown nor counted as words, holds it at the line being read (`hold`) for at most `TeleprompterHold.limit`, and
+/// reads where the voice is (`reading`). During an agent's take (`RecordingController.isAgentTake`) clicks go through it,
+/// to the app under it.
 @MainActor
 final class TeleprompterPanel: NSObject, NSWindowDelegate {
     var reduceMotion = false {
@@ -116,6 +132,10 @@ final class TeleprompterPanel: NSObject, NSWindowDelegate {
         recording.currentRequest?.target ?? heldRerecord
     }
     private var scriptLoad: Task<Void, Never>?
+    /// A take was in progress when the take was last looked at: the hold lets go once it ends.
+    private var wasRecording = false
+    /// Lets go of the hold once it has lasted `TeleprompterHold.limit`.
+    private var holdExpiry: Task<Void, Never>?
     /// Writes the project's script a second after the last change to it.
     private var scriptSave: Task<Void, Never>?
     /// The project's script was changed and not written yet.
@@ -217,6 +237,7 @@ final class TeleprompterPanel: NSObject, NSWindowDelegate {
             _ = recording.takeSerial
             _ = recording.recordsMicrophone
             _ = recording.currentRequest
+            _ = recording.isAgentTake
             _ = model.projectScript
             _ = voice.place
             _ = voice.note
@@ -229,6 +250,10 @@ final class TeleprompterPanel: NSObject, NSWindowDelegate {
     private func changed() {
         observe()
         followRerecord()
+        // An agent's take clicks through the teleprompter, into the app it records.
+        if panel.ignoresMouseEvents != recording.isAgentTake { panel.ignoresMouseEvents = recording.isAgentTake }
+        if wasRecording, !recording.isRecording { release() }
+        wasRecording = recording.isRecording
         if !model.isEditing { model.relayout() }
         if recording.takeSerial != takeSerial {
             takeSerial = recording.takeSerial
@@ -250,7 +275,7 @@ final class TeleprompterPanel: NSObject, NSWindowDelegate {
         voice.update(TeleprompterVoice.Take(
             followsVoice: isShown && setting.value.followsVoice, isRecording: isRecordingATake,
             isPaused: recording.isUserPaused || recording.isPaused, serial: recording.takeSerial,
-            recordsMicrophone: recording.recordsMicrophone))
+            recordsMicrophone: recording.recordsMicrophone, language: setting.value.language))
     }
 
     private var isRecordingATake: Bool {
@@ -297,10 +322,10 @@ final class TeleprompterPanel: NSObject, NSWindowDelegate {
 
     // MARK: - The project's script
 
-    /// The script each take saves into its project as it starts recording: the one read, if the teleprompter is on (the
-    /// controller saves none if it is empty, and never replaces a script a re-record's project has).
+    /// The script each take saves into its project as it starts recording: the one read, if the teleprompter is on, without
+    /// its cue marks (the controller saves none if it is empty, and never replaces a script a re-record's project has).
     private func scriptToSave() -> String? {
-        setting.value.isOn ? model.script : nil
+        setting.value.isOn ? ScriptCues.lenient(model.script).display : nil
     }
 
     /// A re-record began (the island holds it, or its countdown began): if its project has a script, the teleprompter
@@ -365,6 +390,71 @@ final class TeleprompterPanel: NSObject, NSWindowDelegate {
             written.signal()
         }
         _ = written.wait(timeout: .now() + Self.scriptQuitWait)
+    }
+
+    // MARK: - An agent's
+
+    /// Where the teleprompter is, for an agent (`take status`, `take wait`).
+    struct Reading {
+        var isOn: Bool
+        var followsVoice: Bool
+        /// The next word to say (`TeleprompterVoice.place`), of `words`, cue marks not counted.
+        var word: Int
+        var words: Int
+        /// The cues of the script read.
+        var cues: ScriptCues
+        /// Why the voice, followed, does not follow.
+        var note: TeleprompterFollow.Note?
+        /// The voice's language, if known.
+        var language: String?
+        var isHeld: Bool
+    }
+
+    var reading: Reading {
+        Reading(
+            isOn: setting.value.isOn, followsVoice: setting.value.followsVoice, word: voice.place.word,
+            words: model.layout.words.words.count, cues: model.cues, note: voice.note,
+            language: voice.language ?? setting.value.language, isHeld: model.isHeld)
+    }
+
+    /// An agent's script (`scriptSet`): saved as written, its cues in it, with the teleprompter and Follow the Voice on, in
+    /// `language`; laid out at once (editing it ends), so its words and cues are what `reading` says from now on. It is read
+    /// from where a take starts, the voice too.
+    func setScript(_ script: String, language: String?) {
+        setting.replace(script: script, language: language)
+        followedVoice = setting.value.followsVoice
+        endEditing()
+        model.relayout()
+        startAgain()
+        updateVoice()
+        updateScrolling()
+    }
+
+    /// Holds the teleprompter at the line being read (`scriptHold`): the lines after it dim, a note says "Hold on…", and it
+    /// goes no further, while the voice is still heard. Held again, it holds the same line `TeleprompterHold.limit` more.
+    func hold() {
+        let now = Date()
+        if !model.hold.isHeld(at: now) || model.heldWord == nil {
+            model.heldWord = isFollowing ? voice.place.word : wordBeingRead
+        }
+        model.hold.held(since: now)
+        holdExpiry?.cancel()
+        holdExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(TeleprompterHold.limit))
+            guard !Task.isCancelled else { return }
+            self?.release()
+        }
+        updateScrolling()
+    }
+
+    /// Lets go of the hold (`scriptRelease`, the take's end, or `TeleprompterHold.limit` after it was held).
+    func release() {
+        holdExpiry?.cancel()
+        holdExpiry = nil
+        guard model.heldWord != nil else { return }
+        model.hold.release()
+        model.heldWord = nil
+        updateScrolling()
     }
 
     // MARK: - Showing and hiding
@@ -467,20 +557,30 @@ final class TeleprompterPanel: NSObject, NSWindowDelegate {
                 moves = !follow.isSettled
             }
         } else {
-            moves = onScreen && isRunning && !model.scroll.isAtEnd(maximum: model.maximumOffset)
+            moves = onScreen && isRunning && !model.scroll.isAtEnd(maximum: scrollMaximum)
         }
         if moves, displayLink.isPaused { lastFrameTime = nil }
         displayLink.isPaused = !moves
     }
 
-    /// Where the line of the next word to say is at the reading line.
+    /// Where the line of the next word to say is at the reading line; held, never past the line held.
     private var followTarget: Double {
         let layout = model.layout
-        let word = min(voice.place.word, layout.words.words.count - 1)
+        let word = min(voice.place.word, model.heldWord ?? .max, layout.words.words.count - 1)
         guard let line = layout.lines.line(ofWord: word) else { return 0 }
         return TeleprompterFollow.offset(
             showing: layout.lines.lines[line], readingHeight: TeleprompterView.readingHeight, leadIn: TeleprompterView.leadIn,
             maximum: model.maximumOffset)
+    }
+
+    /// How far the script goes up at its speed: to its end; held, no further than the line held is at the reading line (and
+    /// never back, if it was past it already).
+    private var scrollMaximum: Double {
+        guard let line = model.heldLine else { return model.maximumOffset }
+        let held = TeleprompterFollow.offset(
+            showing: model.layout.lines.lines[line], readingHeight: TeleprompterView.readingHeight,
+            leadIn: TeleprompterView.leadIn, maximum: model.maximumOffset)
+        return min(model.maximumOffset, max(held, model.scroll.offset))
     }
 
     @objc private func scrollTick(_ link: CADisplayLink) {
@@ -494,9 +594,10 @@ final class TeleprompterPanel: NSObject, NSWindowDelegate {
             return
         }
         var scroll = model.scroll
-        scroll.advance(seconds: seconds, speed: setting.value.speed, isRunning: isRunning, maximum: model.maximumOffset)
+        let maximum = scrollMaximum
+        scroll.advance(seconds: seconds, speed: setting.value.speed, isRunning: isRunning, maximum: maximum)
         if scroll != model.scroll { model.scroll = scroll }
-        if scroll.isAtEnd(maximum: model.maximumOffset) { updateScrolling() }
+        if scroll.isAtEnd(maximum: maximum) { updateScrolling() }
     }
 
     // MARK: - Showcase
@@ -562,8 +663,16 @@ private final class TeleprompterModel {
     /// The script of the project a re-record records into, while the teleprompter reads it (decision 11); `nil`, the
     /// settings'.
     var projectScript: String?
-    /// The script as it is read, line by line (`relayout`).
+    /// The script as it is read, line by line, without its cue marks (`relayout`).
     private(set) var layout = ReaderLayout()
+    /// The cue marks of the script laid out (`relayout`), and the text shown without them.
+    private(set) var cues = ScriptCues.lenient("")
+    /// An agent holds the teleprompter (`TeleprompterPanel.hold`).
+    var hold = TeleprompterHold()
+    /// While it holds: the word whose line it holds at (the next word to say when it was held).
+    var heldWord: Int?
+    /// The script laid out, as written (`cues` is of it).
+    @ObservationIgnored private var laidOutScript = ""
     /// The script as it is read, with the room before and after it (`TeleprompterView.leadIn`, `leadOut`).
     private(set) var contentHeight = 0.0
 
@@ -598,6 +707,15 @@ private final class TeleprompterModel {
     /// It follows the voice: what was said is dimmed.
     var isFollowing: Bool { setting.value.followsVoice && voice.note == nil }
 
+    /// An agent holds it.
+    var isHeld: Bool { heldWord != nil }
+
+    /// The line it holds at, while it holds.
+    var heldLine: Int? {
+        guard let heldWord, !layout.words.words.isEmpty else { return nil }
+        return layout.lines.line(ofWord: min(heldWord, layout.words.words.count - 1))
+    }
+
     /// How far the script can go up: until its last line is at the bottom of the clear band.
     var maximumOffset: Double { Self.maximumOffset(contentHeight: contentHeight) }
 
@@ -608,16 +726,22 @@ private final class TeleprompterModel {
         if scroll != self.scroll { self.scroll = scroll }
     }
 
-    /// Lays the script out again if it or its size changed (not while it is edited: the reader is not shown then); the
-    /// scroll keeps its place in it, and a voice that follows it follows the new words from the same place.
+    /// Lays the script out again if it or its size changed (not while it is edited: the reader is not shown then), without
+    /// its cue marks; the scroll keeps its place in it, and a voice that follows it follows the new words from the same
+    /// place.
     func relayout() {
         let script = script
         let fontSize = setting.value.fontSize
-        guard script != layout.script || fontSize != layout.fontSize else { return }
-        let wordsChanged = script != layout.script
-        layout = ReaderLayout(script: script, fontSize: fontSize, width: TeleprompterView.textWidth)
+        guard script != laidOutScript || fontSize != layout.fontSize else { return }
+        if script != laidOutScript {
+            cues = ScriptCues.lenient(script)
+            laidOutScript = script
+        }
+        let shown = cues.display
+        let wordsChanged = shown != layout.script
+        layout = ReaderLayout(script: shown, fontSize: fontSize, width: TeleprompterView.textWidth)
         if wordsChanged { voice.restart(script: layout.words, at: min(voice.place.word, layout.words.words.count)) }
-        contentHeightChanged(to: script.isEmpty ? 0 : TeleprompterView.leadIn + layout.lines.height + TeleprompterView.leadOut)
+        contentHeightChanged(to: shown.isEmpty ? 0 : TeleprompterView.leadIn + layout.lines.height + TeleprompterView.leadOut)
     }
 
     /// The script was laid out again (another size, or edited): the scroll keeps its place in it.
@@ -718,8 +842,12 @@ private struct TeleprompterView: View {
 /// The script as it is read: centered, semibold, at the chosen size and opacity (35 % at least), each line of
 /// `TeleprompterLines` where it was measured, moved up by the scroll; following the voice, what was said at 40 % of the
 /// text's opacity. Without a script it says "Write your script…", and a click on it edits it. While Follow the Voice is
-/// on and cannot follow, its note says why, at the top.
+/// on and cannot follow, its note says why, at the top. While an agent holds it, the lines after the one held are at 25 %
+/// and "Hold on…" is at the top instead.
 private struct ScriptReader: View {
+    /// The lines after the one held, as a share of the text's opacity.
+    static let heldOpacity = 0.25
+
     let model: TeleprompterModel
 
     var body: some View {
@@ -755,13 +883,18 @@ private struct ScriptReader: View {
             if isEmpty { model.beginEditing() }
         }
         .overlay(alignment: .top) {
-            if let note = model.note {
+            if model.isHeld {
+                HoldNote()
+                    .padding(.top, 8)
+                    .transition(.opacity)
+            } else if let note = model.note {
                 FollowNote(note: note)
                     .padding(.top, 8)
                     .transition(.opacity)
             }
         }
         .animation(model.reduceMotion ? nil : .easeOut(duration: Motion.contentExit.timeInterval), value: model.note)
+        .animation(model.reduceMotion ? nil : .easeOut(duration: Motion.contentExit.timeInterval), value: model.isHeld)
     }
 
     /// The lines seen in the reading area, each at its place.
@@ -770,6 +903,7 @@ private struct ScriptReader: View {
         let layout = model.layout
         let offset = model.scroll.offset
         let spoken = model.isFollowing ? spokenEnd(layout: layout, word: model.voice.place.word) : 0
+        let heldLine = model.heldLine
         ForEach(visibleLines(layout: layout, offset: offset), id: \.self) { index in
             let line = layout.lines.lines[index]
             Text(Self.text(layout.texts[index], from: line.characters.lowerBound, spokenUpTo: spoken))
@@ -779,6 +913,7 @@ private struct ScriptReader: View {
                 // A word wider than the line is drawn smaller rather than cut.
                 .minimumScaleFactor(0.25)
                 .frame(width: TeleprompterView.textWidth, height: line.height)
+                .opacity(heldLine.map { index > $0 } == true ? Self.heldOpacity : 1)
                 .offset(y: TeleprompterView.leadIn + line.top - offset)
         }
     }
@@ -825,15 +960,7 @@ private struct FollowNote: View {
         } icon: {
             Image(systemName: "waveform.and.mic").symbolRenderingMode(.hierarchical)
         }
-        .labelStyle(TightLabelStyle())
-        .font(.system(size: 11, weight: .medium))
-        .lineLimit(1)
-        .minimumScaleFactor(0.85)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 3)
-        .background(Capsule().fill(Color.black.opacity(0.4)))
-        .padding(.horizontal, 16)
-        .accessibilityElement(children: .combine)
+        .readerCapsule()
     }
 
     private var text: Text {
@@ -849,6 +976,33 @@ private struct FollowNote: View {
         case .failed:
             Text("Couldn't follow the voice.", comment: "The teleprompter, with Follow the Voice on: the live transcription failed")
         }
+    }
+}
+
+/// An agent holds the teleprompter (`scriptHold`): "Hold on…", in the same capsule as `FollowNote`.
+private struct HoldNote: View {
+    var body: some View {
+        Label {
+            Text("Hold on…", comment: "The teleprompter, held by an agent: the reader waits before the next line")
+        } icon: {
+            Image(systemName: "hand.raised").symbolRenderingMode(.hierarchical)
+        }
+        .readerCapsule()
+    }
+}
+
+extension View {
+    /// A quiet capsule over the top of the script: `FollowNote`'s and `HoldNote`'s.
+    fileprivate func readerCapsule() -> some View {
+        labelStyle(TightLabelStyle())
+            .font(.system(size: 11, weight: .medium))
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color.black.opacity(0.4)))
+            .padding(.horizontal, 16)
+            .accessibilityElement(children: .combine)
     }
 }
 

@@ -5526,6 +5526,17 @@
         }
       }
     },
+    "Hold on…" : {
+      "comment" : "The teleprompter, held by an agent: the reader waits before the next line",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un momento…"
+          }
+        }
+      }
+    },
     "Horizontal" : {
       "comment" : "The camera bubble's shape: a 16:9 box",
       "localizations" : {

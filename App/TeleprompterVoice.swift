@@ -15,10 +15,14 @@ import os
 /// too) starts again; while the take is paused nothing is heard, and nothing moves (the final result of what was said
 /// just before the pause is confirmed, and shows once the take goes on).
 ///
-/// It never asks for a permission nor downloads a model (`LiveSpeech.availability` only asks what is installed). When it
-/// cannot follow, `note` says why and the teleprompter goes up at its speed: macOS 15, the language's model missing, a
-/// take without a microphone, or the engine failing (for a permission or anything else) for the rest of the take. Nothing
-/// of it goes into the package or the video.
+/// It follows in the script's language (`TeleprompterSettings.language`, an agent's `scriptSet`) if it has one, and only in
+/// it; else in Captions' (`TranscriptionPreferences.language`) or the Mac's. It never asks for a permission nor downloads a
+/// model (`LiveSpeech.availability` only asks what is installed). When it cannot follow, `note` says why and the
+/// teleprompter goes up at its speed: macOS 15, the language's model missing, a take without a microphone, or the engine
+/// failing (for a permission or anything else) for the rest of the take. Nothing of it goes into the package or the video.
+///
+/// In a Debug build, `TOMA_FAKE_VOICE_WPS=<n>` makes it say `n` words a second of the script while a take records, instead
+/// of listening (tomas dirigidas, the end-to-end check).
 @MainActor @Observable
 final class TeleprompterVoice {
     /// Where the speaker is in the script: what the teleprompter shows while it follows.
@@ -37,10 +41,14 @@ final class TeleprompterVoice {
         var serial: Int
         /// `RecordingController.recordsMicrophone`.
         var recordsMicrophone: Bool
+        /// The script's language (`TeleprompterSettings.language`); `nil`, Captions'.
+        var language: String? = nil
     }
 
     @ObservationIgnored private let recording: RecordingController
     @ObservationIgnored private var take: Take?
+    /// The words followed (`restart`).
+    @ObservationIgnored private var script = ScriptWords("")
     /// What the Mac has to follow with: `nil` until it is known.
     @ObservationIgnored private var availability: LiveSpeechAvailability?
     @ObservationIgnored private var asking: Task<Void, Never>?
@@ -52,6 +60,10 @@ final class TeleprompterVoice {
     #if DEBUG
     /// A showcase set `place` and `note`: nothing changes them.
     @ObservationIgnored private var isShowcase = false
+    /// `TOMA_FAKE_VOICE_WPS`: the words a second said instead of listening, while a take records.
+    private let fakeWordsPerSecond = ProcessInfo.processInfo.environment["TOMA_FAKE_VOICE_WPS"]
+        .flatMap(Double.init).flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
+    @ObservationIgnored private var fakeVoice: Task<Void, Never>?
     #endif
 
     private static let logger = Logger(subsystem: "dev.toma.Toma", category: "Teleprompter")
@@ -98,11 +110,21 @@ final class TeleprompterVoice {
         self.recording = recording
     }
 
+    /// The language it follows in: the one the Mac has a model of, or the one whose model is missing; before that is known,
+    /// the script's (`nil`: Captions', not read here).
+    var language: String? {
+        switch availability {
+        case .available(let language, _)?, .modelNotInstalled(let language)?: language
+        case .needsMacOS26?, .notOnThisMac?, .noLanguage?, nil: take?.language
+        }
+    }
+
     /// Follows `script` from `word` again: a new take, the script edited, or Follow the Voice turned on.
     func restart(script: ScriptWords, at word: Int) {
         #if DEBUG
         if isShowcase { return }
         #endif
+        self.script = script
         place = TeleprompterFollow.Place(script: script, from: word)
     }
 
@@ -113,9 +135,13 @@ final class TeleprompterVoice {
         #endif
         let before = self.take
         self.take = take
-        // Turned on, or a new take: what the Mac has is asked again (a language downloaded in the meantime), and a take
-        // that failed before is tried again.
-        if take.followsVoice, before?.followsVoice != true || before?.serial != take.serial { refreshAvailability() }
+        // What the Mac had for another language says nothing of this one: unknown until it is asked again.
+        if let before, before.language != take.language { availability = nil }
+        // Turned on, a new take or another language: what the Mac has is asked again (a language downloaded in the
+        // meantime), and a take that failed before is tried again.
+        if take.followsVoice, before?.followsVoice != true || before?.serial != take.serial || before?.language != take.language {
+            refreshAvailability()
+        }
         apply()
     }
 
@@ -126,13 +152,25 @@ final class TeleprompterVoice {
         #endif
         failure = nil
         asking?.cancel()
-        let preferred = TranscriptionPreferencesStore().preferences.language
+        let language = take?.language
         asking = Task { [weak self] in
-            let availability = await LiveSpeech.availability(preferred: preferred)
+            let availability = await Self.availability(in: language)
             guard !Task.isCancelled, let self else { return }
             self.availability = availability
             apply()
         }
+    }
+
+    /// What the Mac has to follow the voice with in `language`, and only in it: without its model, that it is missing
+    /// (never the Mac's language instead, which would not follow the script). `nil`: Captions' language, or the Mac's.
+    static func availability(in language: String?) async -> LiveSpeechAvailability {
+        guard let language else {
+            return await LiveSpeech.availability(preferred: TranscriptionPreferencesStore().preferences.language)
+        }
+        let system = LiveSpeechModels.system
+        let only = LiveSpeechModels(isAvailable: system.isAvailable, defaultLanguage: { nil }, status: system.status)
+        let found = await LiveSpeech.availability(preferred: language, models: only)
+        return found == .noLanguage ? .modelNotInstalled(Locale(identifier: language).identifier(.bcp47)) : found
     }
 
     // MARK: - Private
@@ -143,6 +181,13 @@ final class TeleprompterVoice {
             setNote(nil)
             return
         }
+        #if DEBUG
+        if let fakeWordsPerSecond {
+            setNote(nil)
+            fakeSay(take.isRecording && !take.isPaused, wordsPerSecond: fakeWordsPerSecond)
+            return
+        }
+        #endif
         let note = note(for: take)
         setNote(note)
         guard note == nil, take.isRecording, case .available(let language, let kind)? = availability else {
@@ -238,9 +283,30 @@ final class TeleprompterVoice {
     private func endSession() {
         session?.end()
         session = nil
+        #if DEBUG
+        fakeSay(false, wordsPerSecond: 0)
+        #endif
     }
 
     #if DEBUG
+    /// `TOMA_FAKE_VOICE_WPS`: while `on`, the next word of the script is said every `1 / wordsPerSecond` seconds.
+    private func fakeSay(_ on: Bool, wordsPerSecond: Double) {
+        guard on else {
+            fakeVoice?.cancel()
+            fakeVoice = nil
+            return
+        }
+        guard fakeVoice == nil else { return }
+        fakeVoice = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1 / wordsPerSecond))
+                guard !Task.isCancelled, let self else { return }
+                let next = min(place.word + 1, script.words.count)
+                if next != place.word { place = TeleprompterFollow.Place(script: script, from: next) }
+            }
+        }
+    }
+
     /// `TOMA_SHOWCASE_P3_TELEPROMPTER`: following `script` at `word`, or saying `note`; nothing is heard.
     func showcase(script: ScriptWords, word: Int, note: TeleprompterFollow.Note?) {
         place = TeleprompterFollow.Place(script: script, from: word)

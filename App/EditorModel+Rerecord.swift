@@ -351,10 +351,11 @@ extension EditorModel {
 
     /// The word of the package's script the teleprompter opens at for output instant `τ` (decision 12): the transcript's
     /// words said before `τ` aligned with the script (`teleprompterAlign-1`), at the start of that word's sentence;
-    /// `nil` (the start) without a script or without words said before it. Reads `script.txt`: never on the main thread.
+    /// `nil` (the start) without a script or without words said before it. Its words are those the teleprompter reads,
+    /// without cue marks (`ScriptCues`). Reads `script.txt`: never on the main thread.
     nonisolated static func scriptWord(in package: ProjectPackage, document: EditDocument, before τ: Int64) -> Int? {
         guard let script = package.readScript() else { return nil }
-        let words = ScriptWords(script)
+        let words = ScriptWords(ScriptCues.lenient(script).display)
         guard !words.words.isEmpty else { return nil }
         let spoken = ScriptPosition.spokenWords(before: τ, in: document, timeMap: TimeMap(sequence: document.sequence))
         guard !spoken.isEmpty else { return nil }
