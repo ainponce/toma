@@ -985,6 +985,17 @@
         }
       }
     },
+    "Allow Agents to Move the Pointer" : {
+      "comment" : "A setting: other apps, such as an AI agent, may move the pointer and click through Toma",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir que agentes muevan el puntero"
+          }
+        }
+      }
+    },
     "Allowed" : {
       "comment" : "The state of a permission",
       "localizations" : {
@@ -8081,6 +8092,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Otro compatible con S3"
+          }
+        }
+      }
+    },
+    "Other apps, like an AI agent, can move the pointer and click through Toma while it records, so the clicks and the zoom look like yours. Needs Accessibility permission." : {
+      "comment" : "Under the setting that lets agents move the pointer",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otras apps, como un agente de IA, pueden mover el puntero y hacer clic a través de Toma mientras graba, así los clics y el zoom quedan como propios. Necesita el permiso de Accesibilidad."
           }
         }
       }

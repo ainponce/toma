@@ -90,29 +90,7 @@ struct KeyboardFocusRows: View {
                 comment: "Under the setting that records where the keyboard focus is")
         }
         if setting.isOn, setting.accessibility != .granted {
-            LabeledContent {
-                HStack(spacing: 8) {
-                    if setting.accessibility == .denied {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .foregroundStyle(.red)
-                            .accessibilityHidden(true)
-                    }
-                    Button { setting.allow() } label: {
-                        if PermissionAction(for: setting.accessibility) == .prompt {
-                            Text("Allow…")
-                        } else {
-                            Text("Open System Settings")
-                        }
-                    }
-                }
-            } label: {
-                Text("Accessibility")
-                if setting.accessibility == .denied {
-                    Text("Not allowed", comment: "The state of a permission")
-                } else {
-                    Text("Not requested yet", comment: "The state of a permission that was never asked for")
-                }
-            }
+            AccessibilityPermissionRow(state: setting.accessibility) { setting.allow() }
         }
     }
 }

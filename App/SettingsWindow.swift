@@ -94,6 +94,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     func windowDidBecomeKey(_ notification: Notification) {
         model.refreshInputMonitoring()
         model.keyboardFocus.refresh()
+        model.agentPointer.refresh()
     }
 
     /// Typing a shortcut ends when the window is left: the keys go elsewhere.
@@ -362,6 +363,8 @@ final class SettingsModel {
     @ObservationIgnored let appearance: AppearanceSetting
     /// "Follow Keyboard Focus", with Accessibility.
     @ObservationIgnored let keyboardFocus: KeyboardFocusSetting
+    /// "Allow Agents to Move the Pointer", with Accessibility.
+    @ObservationIgnored let agentPointer: AgentPointerSetting
     /// The Replay, which its pane turns on and off and describes.
     @ObservationIgnored let replay: ReplayController
     /// The Replay as a showcase makes it up (`-TomaShowcase settings replay-on`), instead of `replay`'s.
@@ -389,6 +392,7 @@ final class SettingsModel {
         recordKeys = store.settings.recordKeys
         inputMonitoring = probe.state(of: .inputMonitoring)
         keyboardFocus = KeyboardFocusSetting(store: store, probe: probe)
+        agentPointer = AgentPointerSetting(store: store, probe: probe)
         let transcription = TranscriptionPreferencesStore()
         self.transcription = transcription
         transcribeAutomatically = transcription.preferences.automatic
@@ -603,6 +607,7 @@ private struct SettingsPaneView: View {
                 InputMonitoringRow(model: model)
             }
             KeyboardFocusRows(setting: model.keyboardFocus)
+            AgentPointerRows(setting: model.agentPointer)
         }
         Section {
             FocusShortcutPicker(setting: model.focusShortcut)
