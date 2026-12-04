@@ -45,6 +45,17 @@
         }
       }
     },
+    "%@ (from the script)" : {
+      "comment" : "The Captions tab: the language of the translation, when some of its captions came from the script",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (del guion)"
+          }
+        }
+      }
+    },
     "%@ It tries again after the next recording." : {
       "comment" : "Settings ▸ Replay: why it is off, then when it tries again",
       "localizations" : {
@@ -3594,6 +3605,17 @@
         }
       }
     },
+    "Couldn't translate: %@" : {
+      "comment" : "The Captions tab: the translation of the captions failed, and why",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo traducir: %@"
+          }
+        }
+      }
+    },
     "Couldn't update the project file. Trying again." : {
       "localizations" : {
         "es" : {
@@ -4069,6 +4091,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No Molestar"
+          }
+        }
+      }
+    },
+    "Don't Translate" : {
+      "comment" : "The Captions tab: the translation menu's choice that leaves the captions in the language spoken",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No traducir"
           }
         }
       }
@@ -13200,6 +13233,17 @@
         }
       }
     },
+    "To translate, add languages in System Settings › General › Language & Region › Translation Languages." : {
+      "comment" : "The Captions tab: no language to translate the captions to is on this Mac, and where to add one",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para traducir, agregar idiomas en Ajustes del Sistema › General › Idioma y región › Idiomas de traducción."
+          }
+        }
+      }
+    },
     "Today" : {
       "comment" : "The library: the heading of today's projects",
       "localizations" : {
@@ -13456,6 +13500,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Transición"
+          }
+        }
+      }
+    },
+    "Translate To" : {
+      "comment" : "The Captions tab: the menu of the language the captions are translated to",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traducir a"
+          }
+        }
+      }
+    },
+    "Translated captions don't highlight words." : {
+      "comment" : "The Captions tab: why the highlight of the spoken word is off while the captions are translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los subtítulos traducidos no resaltan palabras."
+          }
+        }
+      }
+    },
+    "Translating" : {
+      "comment" : "The Captions tab: what VoiceOver says of the spinner while the captions are translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduciendo"
           }
         }
       }
