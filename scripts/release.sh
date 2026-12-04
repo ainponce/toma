@@ -56,8 +56,10 @@ fail() {
 }
 plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$bundle/Contents/Info.plist" 2>/dev/null || true; }
 
-# The launch test looks for a process with the app's name.
-pgrep -x "$app" >/dev/null && fail "$app is running: quit it first (the launch test looks for a $app process)"
+# The launch test looks for the process of this bundle only (its executable's full path, as a regular expression with
+# its special characters escaped), so another Toma, such as a test build, can stay open.
+executable_pattern=$(printf '%s' "$PWD/$bundle/Contents/MacOS/$app" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+pgrep -fx "$executable_pattern" >/dev/null && fail "$bundle is running: quit it first (the launch test opens it)"
 
 if [[ $identity != - ]]; then
   if ! security find-identity -v -p codesigning | grep -qF "\"$identity\""; then
@@ -159,7 +161,8 @@ echo "version $version, build $build_number, feed $feed_url, EdDSA public key ${
 step "Launch test"
 open "$bundle"
 sleep 3
-pid=$(pgrep -x "$app") || fail "$app did not stay up 3 s after opening"
+pid=$(pgrep -fx "$executable_pattern" | head -n 1)
+[[ -n $pid ]] || fail "$app did not stay up 3 s after opening"
 echo "$app is running (pid $pid); quitting it"
 kill "$pid"
 for _ in 1 2 3 4 5 6 7 8 9 10; do
