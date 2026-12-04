@@ -123,7 +123,7 @@ import Transcription
         let take = AgentTakeRequest(selection: selection, settings: settings.quick, countdown: request.countdown == false ? 0 : nil)
         switch await recording.startForAgent(take) {
         case .recording(let package):
-            return .agent(status: status(), project: package.path(percentEncoded: false))
+            return .agent(status: status(), project: Self.path(of: package))
         case .refused(let why):
             let missing = [
                 RecordingController.agentNeedsScreenRecording, RecordingController.agentNeedsMicrophone,
@@ -175,7 +175,7 @@ import Transcription
         guard let project = await recording.stopForAgent(openingEditor: request.openEditor ?? false) else {
             return .refused(APIError(.refused, Self.nothingSaved))
         }
-        return .agent(project: project.path(percentEncoded: false))
+        return .agent(project: Self.path(of: project))
     }
 
     // MARK: - Where the take and the voice are
@@ -209,7 +209,13 @@ import Transcription
         }
         return AgentStatus(
             phase: Self.name(phase), countdown: countdown, elapsed: elapsed,
-            project: recording.takePackageURL?.path(percentEncoded: false), held: reading?.isHeld ?? false, voice: voice)
+            project: recording.takePackageURL.map(Self.path(of:)), held: reading?.isHeld ?? false, voice: voice)
+    }
+
+    /// A package's path as `toma` prints paths: without the trailing slash a directory URL carries.
+    static func path(of package: URL) -> String {
+        let path = package.path(percentEncoded: false)
+        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }
 
     static func name(_ phase: RecordingController.Phase) -> String {
