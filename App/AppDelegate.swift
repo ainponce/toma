@@ -43,8 +43,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let recovery = RecoveryPrompt()
     private let exportGate = ExportGate()
     private var editors: [URL: EditorWindowController] = [:]
-    /// The control socket `toma` and the MCP server ask the open editors' changes through (fases 4 y 5 design §6.4).
-    private lazy var controlSocket = ControlSocketServer { [weak self] in self?.editors.values.map(\.model) ?? [] }
+    /// The control socket `toma` and the MCP server ask the open editors' changes through (fases 4 y 5 design §6.4), and
+    /// agents drive takes through (tomas dirigidas).
+    private lazy var controlSocket = ControlSocketServer(agents: agents) { [weak self] in
+        self?.editors.values.map(\.model) ?? []
+    }
+    /// What agents ask the app over the control socket: the teleprompter's script, a take, the pointer.
+    private lazy var agents = AgentControlHost(recording: recording, store: store, probe: probe) { [weak self] in
+        self?.island?.teleprompterPanel
+    }
     /// The editors whose windows closed and whose sessions are still closing (`EditorModel.closing`), by a number of
     /// their own, with where their packages were: a quit waits for them too, and the library counts them as open.
     private var closingEditors: [Int: (place: EditorPlace, task: Task<Void, Never>)] = [:]

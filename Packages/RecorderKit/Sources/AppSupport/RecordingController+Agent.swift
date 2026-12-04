@@ -27,12 +27,12 @@ public enum AgentStartOutcome: Equatable, Sendable {
 /// The takes an agent starts and stops over the control socket (tomas dirigidas, "Arranque"): a start that can be awaited
 /// and says why it cannot start, instead of opening the permissions or saying nothing.
 extension RecordingController {
-    static let agentTakeRunning = "A take is already running."
-    static let agentNeedsScreenRecording = "Toma needs Screen Recording. Allow it in System Settings › Privacy & Security."
-    static let agentNeedsMicrophone = "Toma needs the microphone. Record once from Toma to allow it."
+    public static let agentTakeRunning = "A take is already running."
+    public static let agentNeedsScreenRecording = "Toma needs Screen Recording. Allow it in System Settings › Privacy & Security."
+    public static let agentNeedsMicrophone = "Toma needs the microphone. Record once from Toma to allow it."
     /// An iPhone's or iPad's take needs the camera's permission instead of Screen Recording.
-    static let agentNeedsCamera = "Toma needs the camera. Record once from Toma to allow it."
-    static let agentStoppedBeforeRecording = "The take was stopped before it started recording."
+    public static let agentNeedsCamera = "Toma needs the camera. Record once from Toma to allow it."
+    public static let agentStoppedBeforeRecording = "The take was stopped before it started recording."
 
     /// What a take that requires `permission` (`requiredPermission`) says without it.
     static func agentMissing(_ permission: PermissionKind) -> String {

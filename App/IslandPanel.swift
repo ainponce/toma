@@ -61,6 +61,8 @@ final class IslandPanel: NSObject, NSWindowDelegate {
     /// Shared by the teleprompter and the island's switches.
     private let teleprompterSetting: TeleprompterSetting
     private let teleprompter: TeleprompterPanel
+    /// The teleprompter, for the agents' requests (`AgentControlHost`).
+    var teleprompterPanel: TeleprompterPanel { teleprompter }
     /// The desktops of the display the island is on, for the open island and the open recording island.
     private let desktops: DesktopsModel
     /// Kept up to date from launch, so opening the panel never waits for them.
