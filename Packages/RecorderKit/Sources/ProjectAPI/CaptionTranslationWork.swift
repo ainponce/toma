@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Analysis
+import Editing
 import Foundation
 import ProjectFormat
 import Transcription
@@ -164,11 +165,36 @@ public enum CaptionTranslationWork {
                 + "System Settings ▸ General ▸ Language & Region ▸ Translation Languages")
     }
 
+    /// `text` (words joined by spaces) without the filler words of `language` (`TranscriptCommands.isFiller`). The end of
+    /// a sentence that a filler carried (`eh.`) goes to the word before it, so the sentence still ends there.
+    static func withoutFillers(_ text: String, language: String) -> String {
+        var kept: [String] = []
+        for word in text.split(whereSeparator: \.isWhitespace).map(String.init) {
+            guard TranscriptCommands.isFiller(word, language: language) else {
+                kept.append(word)
+                continue
+            }
+            let ending = String(word.reversed().prefix { ".?!…".contains($0) }.reversed())
+            if !ending.isEmpty, let last = kept.last, !".?!…,;:".contains(last.last ?? " ") {
+                kept[kept.count - 1] = last + ending
+            }
+        }
+        return kept.joined(separator: " ")
+    }
+
     /// `units` translated on this Mac in one batch, each a segment `by: device`; one whose translation is blank has none.
+    /// Their filler words (`fillers-1`, "eh", "um"…) are left out first, so they never come back as words ("eh" → "and");
+    /// a unit of fillers only is not translated.
     private static func deviceSegments(
         _ units: [TranslationUnit], translator: (any CaptionTranslator)?, from: String, to: String
     ) async throws(APIError) -> [TranslatedSegment] {
         guard let translator else { throw APIError(.notAvailable, "translating captions needs macOS 26") }
+        let units = units.compactMap { unit -> TranslationUnit? in
+            var unit = unit
+            unit.text = withoutFillers(unit.text, language: from)
+            return unit.text.isEmpty ? nil : unit
+        }
+        guard !units.isEmpty else { return [] }
         let texts: [String]
         do {
             texts = try await translator.translate(units.map(\.text), from: from, to: to)

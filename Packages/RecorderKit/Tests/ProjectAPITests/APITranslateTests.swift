@@ -16,6 +16,18 @@ import Transcription
 @MainActor @Suite struct APITranslateTests {
     static let first = "Uno dos tres cuatro cinco seis siete ocho nueve diez once doce."
     static let second = "Trece catorce quince dieciséis diecisiete dieciocho diecinueve eh"
+    /// The second sentence as it is sent to be translated: without its filler word ("eh", `fillers-1`).
+    static let secondSent = "Trece catorce quince dieciséis diecisiete dieciocho diecinueve"
+
+    /// The text sent to be translated leaves out the filler words, keeping the end of a sentence one carried.
+    @Test func fillersAreNotTranslated() {
+        #expect(CaptionTranslationWork.withoutFillers("Uno eh dos.", language: "es-MX") == "Uno dos.")
+        #expect(CaptionTranslationWork.withoutFillers("Uno dos eh.", language: "es-MX") == "Uno dos.")
+        #expect(CaptionTranslationWork.withoutFillers("Uno, eh?", language: "es") == "Uno,")
+        #expect(CaptionTranslationWork.withoutFillers("Eh, mm…", language: "es-AR").isEmpty)
+        #expect(CaptionTranslationWork.withoutFillers("Um we start here.", language: "en-US") == "we start here.")
+        #expect(CaptionTranslationWork.withoutFillers("Eh bien.", language: "fr") == "Eh bien.")
+    }
 
     @Test func theMacTranslatesEachSentenceInOneStep() async throws {
         try await withTemporaryDirectory { dir in
@@ -30,14 +42,14 @@ import Transcription
             #expect(result.changed && result.label == "captions.translation" && result.undo == "captions.translation")
             #expect(result.via == .project && result.warnings == nil)
             // One batch, sentence by sentence, from the transcript's language.
-            #expect(translator.calls.map(\.texts) == [[Self.first, Self.second]])
+            #expect(translator.calls.map(\.texts) == [[Self.first, Self.secondSent]])
             #expect(translator.calls.map(\.from) == ["es-MX"] && translator.calls.map(\.to) == ["en"])
             let translation = try #require(project.document.captions.translation)
             #expect(translation.from == "es-MX" && translation.language == "en")
             #expect(
                 translation.segments == [
                     TranslatedSegment(take: "take-001", start: words[0].start, end: words[11].end, text: "[en] " + Self.first, by: .device),
-                    TranslatedSegment(take: "take-001", start: words[12].start, end: words[19].end, text: "[en] " + Self.second, by: .device),
+                    TranslatedSegment(take: "take-001", start: words[12].start, end: words[19].end, text: "[en] " + Self.secondSent, by: .device),
                 ])
             // The transcript stays in the language spoken.
             #expect(project.document.transcript?.takes.first?.words == words)
@@ -170,7 +182,7 @@ import Transcription
                 result.warnings == [
                     #"paragraph 2 was not heard: "Esto no se dijo nunca en…""#, "8 words outside the script were translated on this Mac",
                 ])
-            #expect(translator.calls.map(\.texts) == [[Self.second]])
+            #expect(translator.calls.map(\.texts) == [[Self.secondSent]])
             let translation = try #require(project.document.captions.translation)
             #expect(translation.from == "es-MX" && translation.language == "en")
             #expect(
@@ -178,7 +190,7 @@ import Transcription
                     TranslatedSegment(take: "take-001", start: words[0].start, end: words[5].end, text: "One two three four five six.", by: .script),
                     TranslatedSegment(
                         take: "take-001", start: words[6].start, end: words[11].end, text: "Seven eight nine ten eleven twelve.", by: .script),
-                    TranslatedSegment(take: "take-001", start: words[12].start, end: words[19].end, text: "[en] " + Self.second, by: .device),
+                    TranslatedSegment(take: "take-001", start: words[12].start, end: words[19].end, text: "[en] " + Self.secondSent, by: .device),
                 ])
             #expect(DocumentRules.problems(in: project.document).isEmpty)
 
