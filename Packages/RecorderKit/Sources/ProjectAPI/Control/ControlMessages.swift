@@ -27,8 +27,14 @@ public struct ControlPackageID: Hashable, Sendable {
 ///   (`EditorModel.perform`): each a step of the editor's own, seen at once and undone with Edit ▸ Undo.
 /// - `undo`, `redo`: Edit ▸ Undo or Redo of the editor of `package`.
 /// - `flush`: the app waits until what its editor of `package` shows is on the disk, before a read or an export.
+/// - The agent takes' (`Op.needsTheApp`), answered by the app and naming no package: `scriptSet` (`script`, `language`),
+///   `scriptHold`, `scriptRelease`, `takeStart` (`source`, `countdown`), `takeStop` (`openEditor`), `takeStatus`,
+///   `takeWait` (`cue`, `timeout`), `pointerMove` (`point`, `durationMs`) and `pointerClick` (`point`).
 public struct ControlRequest: Codable, Equatable, Sendable {
-    public enum Op: String, Codable, Sendable { case ping, apply, undo, redo, flush }
+    public enum Op: String, Codable, Sendable {
+        case ping, apply, undo, redo, flush
+        case scriptSet, scriptHold, scriptRelease, takeStart, takeStop, takeStatus, takeWait, pointerMove, pointerClick
+    }
 
     /// The version of these messages: 1.
     public static let currentVersion = 1
@@ -39,6 +45,24 @@ public struct ControlRequest: Codable, Equatable, Sendable {
     public var package: String?
     /// The commands of `apply`, in order.
     public var commands: [ProjectCommand]?
+    /// `scriptSet`: the script as written, its cues (`[[name]]`) in it.
+    public var script: String?
+    /// `scriptSet`: the voice's language (`en-US`); `nil`, the one of Captions.
+    public var language: String?
+    /// `takeStart`: what the take records; `nil`, the main display.
+    public var source: TakeSource?
+    /// `takeStart`: `false` starts without the countdown; `nil` or `true`, with the setting's.
+    public var countdown: Bool?
+    /// `takeStop`: whether the editor opens on the take; `nil`, it does not.
+    public var openEditor: Bool?
+    /// `takeWait`: the cue waited for.
+    public var cue: String?
+    /// `takeWait`: how long the app waits for the cue, in seconds.
+    public var timeout: Double?
+    /// `pointerMove`, `pointerClick`: where the pointer goes.
+    public var point: ControlPoint?
+    /// `pointerMove`: how long the move takes, in milliseconds; `nil`, as long as its distance asks.
+    public var durationMs: Int?
 
     public init(op: Op, package: String?, commands: [ProjectCommand]?) {
         self.op = op
@@ -46,7 +70,29 @@ public struct ControlRequest: Codable, Equatable, Sendable {
         self.commands = commands
     }
 
-    private enum CodingKeys: String, CodingKey { case version, op, package, commands }
+    public init(
+        op: Op, package: String? = nil, commands: [ProjectCommand]? = nil, script: String? = nil, language: String? = nil,
+        source: TakeSource? = nil, countdown: Bool? = nil, openEditor: Bool? = nil, cue: String? = nil,
+        timeout: Double? = nil, point: ControlPoint? = nil, durationMs: Int? = nil
+    ) {
+        self.op = op
+        self.package = package
+        self.commands = commands
+        self.script = script
+        self.language = language
+        self.source = source
+        self.countdown = countdown
+        self.openEditor = openEditor
+        self.cue = cue
+        self.timeout = timeout
+        self.point = point
+        self.durationMs = durationMs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, op, package, commands
+        case script, language, source, countdown, openEditor, cue, timeout, point, durationMs
+    }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -54,25 +100,53 @@ public struct ControlRequest: Codable, Equatable, Sendable {
         op = try container.decode(Op.self, forKey: .op)
         package = try container.decodeIfPresent(String.self, forKey: .package)
         commands = try container.decodeIfPresent([ProjectCommand].self, forKey: .commands)
+        script = try container.decodeIfPresent(String.self, forKey: .script)
+        language = try container.decodeIfPresent(String.self, forKey: .language)
+        source = try container.decodeIfPresent(TakeSource.self, forKey: .source)
+        countdown = try container.decodeIfPresent(Bool.self, forKey: .countdown)
+        openEditor = try container.decodeIfPresent(Bool.self, forKey: .openEditor)
+        cue = try container.decodeIfPresent(String.self, forKey: .cue)
+        timeout = try container.decodeIfPresent(Double.self, forKey: .timeout)
+        point = try container.decodeIfPresent(ControlPoint.self, forKey: .point)
+        durationMs = try container.decodeIfPresent(Int.self, forKey: .durationMs)
     }
 }
 
 /// What the app answers. `handled: false` without an error: the app has no editor of that package that can edit it (it
 /// is not open there, or open for viewing only), so whoever holds `edit.lock` is not the app; the caller says `locked`.
 /// Otherwise what an `apply` did, as `BatchResult` says it (each result `via: app`), or the result of an `undo` or a
-/// `redo` (its only result) or its error.
+/// `redo` (its only result) or its error. To an agent take's op, `handled` with what it asks for, or its error.
 public struct ControlResponse: Codable, Equatable, Sendable {
     public var handled: Bool
     public var results: [CommandResult]
     public var error: APIError?
     /// The index in `commands` of the command that failed.
     public var failedIndex: Int?
+    /// `takeStatus`, and `takeWait` (also when it times out): where the take and the voice are.
+    public var status: TakeStatus?
+    /// `takeStop`: the take's package, an absolute path.
+    public var project: String?
+    /// `scriptSet`: what keeps the voice from following the script, which was set all the same.
+    public var warning: String?
 
     public init(handled: Bool, results: [CommandResult], error: APIError?, failedIndex: Int?) {
         self.handled = handled
         self.results = results
         self.error = error
         self.failedIndex = failedIndex
+    }
+
+    public init(
+        handled: Bool, results: [CommandResult], error: APIError?, failedIndex: Int?, status: TakeStatus? = nil,
+        project: String? = nil, warning: String? = nil
+    ) {
+        self.handled = handled
+        self.results = results
+        self.error = error
+        self.failedIndex = failedIndex
+        self.status = status
+        self.project = project
+        self.warning = warning
     }
 
     /// The app does not have the package open for editing.
@@ -84,6 +158,11 @@ public struct ControlResponse: Codable, Equatable, Sendable {
     /// Refused as a whole with `error`: nothing was done.
     public static func refused(_ error: APIError) -> ControlResponse {
         ControlResponse(handled: true, results: [], error: error, failedIndex: nil)
+    }
+
+    /// Done, an agent take's op, with what it asks for.
+    public static func agent(status: TakeStatus? = nil, project: String? = nil, warning: String? = nil) -> ControlResponse {
+        ControlResponse(handled: true, results: [], error: nil, failedIndex: nil, status: status, project: project, warning: warning)
     }
 }
 
