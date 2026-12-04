@@ -44,6 +44,7 @@ toma --help           # los subcomandos y los códigos de salida
 | `toma export <proyecto> <salida>` | Exporta como la app (ver abajo); con `--fcpxml`, también los archivos para un editor externo |
 | `toma mcp` | El servidor MCP por la entrada y la salida estándar (ver abajo) |
 | `toma share <proyecto> [--list \| --delete <id>]` | Sube el video a tu almacenamiento y da el link (ver «Compartir») |
+| `toma script set \| hold \| release`, `toma take start \| stop \| status \| wait`, `toma pointer move \| click` | Manejan una toma con Toma abierta: guion, grabación, espera de un pie y puntero (ver «Tomas dirigidas») |
 
 Todos (menos `mcp`) aceptan `--json`: la salida estándar tiene entonces exactamente un documento JSON, el resultado o
 `{"error": {"code": "…", "message": "…"}}`. Sin `--json`, un texto para leer; `edit` escribe una línea por comando a
@@ -83,6 +84,79 @@ app), y el resultado dice `"via": "app"`. La respuesta llega cuando el cambio ya
 - Un proyecto con una toma que se está grabando (o que un cierre inesperado dejó a medio grabar y Toma todavía no
   recuperó) se puede leer, y `info` lo dice en `warnings`, pero editarlo y exportarlo dan `locked` (salida 3): en el disco
   está solo lo grabado hasta ese momento. `list_projects` lo dice en `problem`.
+
+### Tomas dirigidas
+
+Un agente (Claude Code, Playwright, computer use, un script) puede manejar Toma mientras graba: carga el guion en el
+teleprompter, arranca la toma, espera a que la voz de quien lee llegue a cada punto del guion y, en cada uno, mueve la app
+que se graba. Toma graba la voz, el cursor, los clics y el zoom como si los hiciera una persona. Sirve para cualquier app.
+Estos subcomandos y herramientas necesitan **Toma abierta** (hablan con ella por el socket de control); sin la app dan
+`notAvailable` («Toma isn't open»), y con una Toma sin esta función, «This Toma doesn't have agent takes. Update Toma.».
+
+| Subcomando | Herramienta MCP | Qué hace |
+|---|---|---|
+| `toma script set <archivo\|-> [--language <id>]` | `script_set` (`script` o `path`, `language`?) | Carga el guion y prende el teleprompter y «Seguir la voz». Vuelve al instante; avisa (`warning`, en stderr en la CLI) si falta el modelo de voz del idioma |
+| `toma script hold` / `release` | `script_hold` / `script_release` | Detiene el teleprompter en la línea donde está (muestra «Un momento…») o lo suelta |
+| `toma take start [--area x,y,w,h] [--display n \| --window <id\|app[/título]>] [--no-countdown]` | `take_start` (`area` `{x,y,width,height}`?, `display`?, `window`?, `countdown`?) | Empieza la toma y vuelve cuando ya graba, pasada la cuenta regresiva |
+| `toma take stop [--open-editor]` | `take_stop` (`open_editor`?) | Termina la toma y da la ruta del paquete, sola, en la salida estándar (`{"project": …}` en el MCP) |
+| `toma take status [--json]` | `take_status` | El estado de la toma y de la voz |
+| `toma take wait --cue <nombre> [--timeout <s>]` | `take_wait` (`cue`, `timeout`?) | Espera a que la voz llegue al pie |
+| `toma pointer move <x> <y> [--ms n]` | `pointer_move` (`x`, `y`, `ms`?) | Mueve el puntero real |
+| `toma pointer click <x> <y>` | `pointer_click` (`x`, `y`) | Hace clic en ese punto |
+
+Ninguna de las herramientas toma un `project`: la toma todavía no tiene paquete, y así no se serializan con las ediciones.
+Todos los subcomandos aceptan `--json`.
+
+- **Pies.** En el guion, `[[nombre]]` (letras, números, `.`, `_` y `-`; cada nombre una sola vez) marca un pie: no se
+  muestra en el teleprompter y vale como la palabra que le sigue. `[[end]]`, después de la última palabra, se dispara al
+  decirla. Un pie «llegó» cuando la voz alcanzó esa palabra, la misma posición que mueve el teleprompter; si ya pasó,
+  `take wait` vuelve al instante. Un pie que no existe, o una voz que no sigue el guion, dan un error al instante.
+- **Esperar.** `toma take wait` sale con 0 al llegar, y con 1 y `refused` si vence el `--timeout` (180 s por defecto;
+  la CLI espera 5 s más que eso). `take_wait` del MCP espera de 1 a 50 s (30 por defecto) porque Claude Desktop corta una
+  llamada a los 60 s, y al vencer **no** da un error: devuelve `{"reached": false, "status": …}` para que el agente
+  vuelva a llamarla. Al llegar, `{"reached": true, "status": …}`.
+- **Hold.** Es solo del teleprompter: no pausa la toma, y la voz sigue escuchando. Se suelta solo al terminar la toma o a
+  los 60 s.
+- **Fuente.** Sin opciones graba la pantalla principal. `--area` son puntos desde arriba a la izquierda de la pantalla
+  principal; con `--display` el área tiene que estar en esa pantalla (1 es la principal), y con `--window` es un error.
+  `--window` es un id de ventana o `app/título`. La toma usa el micrófono (la voz) y los ajustes rápidos de la isla; si
+  falta el permiso de Grabación de pantalla o del micrófono, no abre ningún pedido del sistema: da `notAvailable` con lo que
+  hay que hacer. Mientras dura, el panel del teleprompter deja pasar los clics a la app de abajo.
+- **Puntero.** Lo mueve la app, con una curva suave que acelera y frena (la duración sale de la distancia, o se da con
+  `--ms`), y el cursor grabado lo ve como de una persona. `pointer click` se mueve primero si hace falta y luego baja y
+  sube el botón sin moverse. Es el único lugar donde un agente actúa sobre tu Mac fuera de Toma, así que está **apagado por
+  defecto**: se prende en Ajustes ▸ Grabación ▸ «Permitir que agentes muevan el puntero», y además pide el permiso de
+  Accesibilidad (la misma fila que «Seguir el teclado»). Sin eso, da `notAvailable`.
+- **Idioma de la voz.** La voz sigue el guion en el idioma de `--language` (`en-US`, `es-MX`…); sin él, la CLI lo detecta
+  del texto, y en el MCP es el de Subtítulos. Un guion en inglés necesita macOS 26 y un modelo de inglés en la Mac: el
+  Dictado en inglés del sistema, o «Descargar el idioma» en Subtítulos. Si falta, `script set` avisa y `take status` dice
+  `missingLanguage:en-US`.
+- **`take status --json`.** `{"phase", "countdown", "elapsed", "project", "held", "voice": {"following", "language", "word",
+  "words", "lastCue", "nextCue", "problem"}}`. `phase` es `idle`, `countingDown`, `starting`, `recording` o `stopping`;
+  `word` de `words` son las palabras dichas del guion (sin los pies); `problem` es `null`, o `off`, `needsMacOS26`,
+  `missingLanguage:<id>`, `noMicrophone` o `failed`.
+
+Una sesión, con la CLI, que graba una ventana de prueba mientras se lee un guion:
+
+```sh
+cat > guion.txt <<'TXT'
+[[inicio]] Esto es el panel de ventas. [[filtro]] Con este filtro vemos solo el último mes. [[end]]
+TXT
+toma script set guion.txt                                  # detecta «es»; los pies no se ven
+toma take start --window "Safari/Ventas"                   # vuelve cuando ya graba
+toma take wait --cue inicio
+toma pointer move 640 220 --ms 700                         # sobre el panel
+toma take wait --cue filtro
+toma pointer click 912 148                                 # abre el filtro, con el clic grabado
+toma take wait --cue end --timeout 60
+toma take stop                                             # imprime /Users/ana/Movies/Toma/Ventas.toma
+toma edit /Users/ana/Movies/Toma/Ventas.toma '{"command":"addMarker","at":2,"name":"Filtro"}'
+```
+
+Lo mismo con el MCP: `script_set` con `{"script": "[[inicio]] Esto es…"}`, `take_start` con `{"window": "Safari/Ventas"}`,
+`take_wait` con `{"cue": "inicio"}` (si vuelve `reached: false`, otra vez), `pointer_move` con `{"x": 640, "y": 220, "ms":
+700}`, y `take_stop`, que devuelve `{"project": "/Users/ana/Movies/Toma/Ventas.toma"}` para pasarlo como `project` a
+`apply_commands` y el resto.
 
 ### Exportar
 
@@ -177,6 +251,14 @@ con `id: null`.
 | `export_fcpxml` | `project`, `output`, `codec`?, `size`?, `fps`?, `quality`?, `replace`?, `background`? | Exporta como `toma export --fcpxml`: el video y, junto a él, el `.fcpxml` y el `.toma-metadata.json`; el resultado trae las tres rutas (`path`, `fcpxml`, `metadata`); `background: true` como en `export_video` |
 | `export_status` | `jobId`? | Cómo va un export en segundo plano: `running` con `progress` de 0 a 1, `done` con `result` (ruta, duración, tamaño, capítulos) o `failed` con `error`; sin `jobId`, todos los de este servidor. Solo lee |
 | `share` | `project`, `list`? | Sube el video al almacenamiento de Ajustes ▸ Compartir y devuelve el link; con `list: true`, lista los links del proyecto. Nunca borra (ver «Compartir») |
+| `script_set` | `script` o `path`, `language`? | Carga el guion del teleprompter (con sus pies `[[nombre]]`). Ver «Tomas dirigidas» |
+| `script_hold`, `script_release` | — | Detiene el teleprompter en su línea, o lo suelta |
+| `take_start` | `area`? (`x`, `y`, `width`, `height`), `display`?, `window`?, `countdown`? | Empieza la toma; responde con su estado cuando ya graba |
+| `take_stop` | `open_editor`? | Termina la toma y devuelve `{"project": …}`, el paquete |
+| `take_status` | — | La fase, el tiempo, el paquete, el hold y la voz. Solo lee |
+| `take_wait` | `cue`, `timeout`? (1 a 50, 30 por defecto) | Espera a que la voz llegue al pie. Devuelve `{"reached": true, "status": …}`, o al vencer, sin error, `{"reached": false, "status": …}` |
+| `pointer_move` | `x`, `y`, `ms`? | Mueve el puntero real (pide el ajuste «Permitir que agentes muevan el puntero» y Accesibilidad) |
+| `pointer_click` | `x`, `y` | Hace clic en ese punto, con las mismas condiciones |
 
 - **Resultados.** Cada resultado trae el JSON en `structuredContent` y el mismo JSON como texto en `content`. Las
   herramientas que solo leen llevan `readOnlyHint: true`.
