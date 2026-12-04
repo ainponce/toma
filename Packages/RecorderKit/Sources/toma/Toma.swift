@@ -33,6 +33,9 @@ struct Toma: AsyncParsableCommand {
             MCPCommand.self,
             ShareCommand.self,
             AICommand.self,
+            ScriptCommand.self,
+            TakeCommand.self,
+            PointerCommand.self,
         ])
 
     static func main() async {
