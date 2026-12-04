@@ -31,7 +31,9 @@ The app's interface is in English and Spanish; the screenshots here show it in S
 - **Exports for everything.** MP4 (H.264, HEVC), ProRes, GIF, video with a transparent background (HEVC with alpha,
   ProRes 4444) and metadata for editors (FCPXML and JSON with the cursor, clicks and zooms).
 - **Can be automated.** A documented project format, the `toma` command line and an MCP server: an agent can edit and
-  export a project without opening the app. See [docs/automation.md](docs/automation.md) (in Spanish).
+  export a project without opening the app. With Toma open, it can also direct a take: load the script, start
+  recording, wait for your voice to reach each point and move the pointer, so the clicks look like yours. See
+  [docs/automation.md](docs/automation.md) (in Spanish).
 - **Shares to your own storage.** It uploads the video to an S3-compatible bucket (R2, S3, B2, MinIO) and gives you a
   link with its page. There is no Toma hosting.
 - **On-device AI.** Chapters, a title and a summary proposed by the system's model (macOS 26 with Apple Intelligence).

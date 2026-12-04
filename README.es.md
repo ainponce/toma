@@ -29,7 +29,9 @@ edita y exporta, sin suscripción y sin que nada salga de la Mac.
 - **Exporta para todo.** MP4 (H.264, HEVC), ProRes, GIF, video con fondo transparente (HEVC con alfa, ProRes 4444) y
   metadatos para editores (FCPXML y JSON con cursor, clics y zooms).
 - **Se automatiza.** Un formato de proyecto documentado, la línea de comandos `toma` y un servidor MCP: un agente puede
-  editar y exportar un proyecto sin abrir la app. Ver [docs/automation.md](docs/automation.md).
+  editar y exportar un proyecto sin abrir la app. Con Toma abierta, también puede dirigir una toma: cargar el guion,
+  empezar a grabar, esperar a que la voz llegue a cada punto y mover el puntero, así los clics quedan como propios. Ver
+  [docs/automation.md](docs/automation.md).
 - **Comparte con tu propio almacenamiento.** Sube el video a un bucket compatible con S3 (R2, S3, B2, MinIO) y da un link
   con su página. No hay hosting de Toma.
 - **IA en la Mac.** Capítulos, título y resumen propuestos por el modelo del sistema (macOS 26 con Apple Intelligence).
