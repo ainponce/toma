@@ -271,9 +271,11 @@ extension EditDocument {
     /// version, which decoding migrates). The same document, or the same error, without encoding and decoding the whole
     /// document again: the changes go to `json`, and only the members they touch (`/zoom`, `/style`…) are decoded from it
     /// and checked to hold all of it, the others kept as they are; of the transcript, only the words they touch, when
-    /// they touch nothing else of it (a correction, a break). A change of the whole document, of its `documentVersion` or
-    /// of a member it has no place for, and a member that does not decode or hold, go the way of `applying(_:)`, so
-    /// their error is its own. The editor applies each step this way, so a long transcript costs a small edit nothing.
+    /// they touch nothing else of it (a correction, a break); of the captions, all but their translation (up to 20 000
+    /// segments) when they leave it alone (showing them, their style). A change of the whole document, of its
+    /// `documentVersion` or of a member it has no place for, and a member that does not decode or hold, go the way of
+    /// `applying(_:)`, so their error is its own. The editor applies each step this way, so a long transcript costs a
+    /// small edit nothing.
     public func applying(
         _ changes: [EditChange], json: JSONValue?
     ) throws(EditChangeError) -> (document: EditDocument, json: JSONValue) {
@@ -285,10 +287,13 @@ extension EditDocument {
         var touched: [String] = []
         // The words of the transcript the changes touch, `nil` once one touches something else of it.
         var words: [JSONPointer]? = []
+        // Whether a change touches the captions whole or their translation.
+        var translation = false
         for change in changes {
             let place = change.place.components
             guard let key = place.first else { return try Self.holding(next) }
             if !touched.contains(key) { touched.append(key) }
+            if key == "captions", place.count < 2 || place[1] == "translation" { translation = true }
             if key == "transcript" {
                 if let word = transcriptWord(at: place) {
                     if words?.contains(word) == false { words?.append(word) }
@@ -310,6 +315,18 @@ extension EditDocument {
                     }
                 }
                 members[key] = transcript
+                continue
+            }
+            if key == "captions", !translation, let kept = captions.translation, case var .object(plan)? = members[key],
+                let keptJSON = plan.removeValue(forKey: "translation")
+            {
+                // The translation as it was, its JSON untouched; the rest decoded and checked as any member is.
+                guard let (decoded, own) = Self.held(CaptionPlan.self, .object(plan)), decoded.translation == nil,
+                    case var .object(held) = own
+                else { return try Self.holding(next) }
+                held["translation"] = keptJSON
+                document.captions = CaptionPlan(show: decoded.show, style: decoded.style, translation: kept)
+                members[key] = .object(held)
                 continue
             }
             guard let held = Self.decode(key, members[key], into: &document) else { return try Self.holding(next) }

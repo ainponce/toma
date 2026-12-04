@@ -995,3 +995,87 @@ func performWithAnHourOfTranscriptBench() async throws {
         await again.close()
     }
 }
+
+/// The same hour of transcript with the captions translated in 20 000 segments, `CaptionTranslation.segmentLimit` (one
+/// every 0.18 s): building the step that puts the translation (`CaptionCommands.setTranslation`, off the main actor in
+/// the API and the app) and performing it, replacing it, and then the edits of `performWithAnHourOfTranscriptBench` and
+/// showing the captions (`captions.show`, a member of the same `captions`) with it in the document: p50, p95 and the
+/// longest, each undone (not timed) before the next.
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["TOMA_BENCH"] == "1"))
+func performWithATranslationOf20000SegmentsBench() async throws {
+    try await withTemporaryDirectory { dir in
+        let project = try await SessionFixture.package(in: dir)
+        let session = try await SessionFixture.open(project, SessionFixture.context(caches: dir.appending(path: "Caches")))
+        let texts = ["Hoy", "vamos", "a", "grabar", "la", "pantalla", "con", "subtítulos", "en", "español,"]
+        let words = (0..<9000).map { index in
+            let start = 0.4 * Double(index)
+            return TranscriptWord(
+                start: SessionFixture.base.adding(seconds: start), end: SessionFixture.base.adding(seconds: start + 0.3),
+                text: texts[index % 10], breakBefore: index % 20 == 0)
+        }
+        let transcript = Transcript(
+            language: "es-MX", engine: "speechTranscriber-1",
+            takes: [TranscriptTake(take: project.take.id, track: "display-1", words: words)])
+        #expect(session.perform(try #require(TranscriptCommands.create(session.document, transcript))) == .applied)
+        func translation(_ suffix: String) -> CaptionTranslation {
+            CaptionTranslation(
+                from: "es-MX", language: "en",
+                segments: (0..<CaptionTranslation.segmentLimit).map { index in
+                    let start = 0.18 * Double(index)
+                    return TranslatedSegment(
+                        take: project.take.id, start: SessionFixture.base.adding(seconds: start),
+                        end: SessionFixture.base.adding(seconds: start + 0.1),
+                        text: "Today we record the screen with captions, \(index)\(suffix).", by: index % 3 == 0 ? .device : .script)
+                })
+        }
+        let clock = ContinuousClock()
+        func milliseconds(_ duration: Duration) -> Double {
+            Double(duration.components.attoseconds) / 1e15 + Double(duration.components.seconds) * 1e3
+        }
+        func summary(_ times: [Double]) -> String {
+            let times = times.sorted()
+            let p95 = times[min(Int(Double(times.count) * 0.95), times.count - 1)]
+            return String(format: "p50 %.2f ms, p95 %.2f ms, longest %.2f ms", times[times.count / 2], p95, times.last ?? 0)
+        }
+        let first = translation("")
+        var put: EditStep?
+        let built = clock.measure { put = CaptionCommands.setTranslation(first, in: session.document) }
+        let step = try #require(put)
+        let performed = clock.measure { #expect(session.perform(step) == .applied) }
+        let bytes = try ProjectJSON.encoder().encode(session.document).count
+        print(String(
+            format: "a translation of 20000 segments (the document %d KB): its step built %.1f ms, performed %.1f ms",
+            bytes / 1024, milliseconds(built), milliseconds(performed)))
+        var replace: EditStep?
+        let rebuilt = clock.measure { replace = CaptionCommands.setTranslation(translation(" again"), in: session.document) }
+        let replaced = try #require(replace)
+        let performedAgain = clock.measure { #expect(session.perform(replaced) == .applied) }
+        #expect(session.undo() == .applied)
+        print(String(format: "replaced: its step built %.1f ms, performed %.1f ms", milliseconds(rebuilt), milliseconds(performedAgain)))
+
+        var zooms: [Double] = [], corrections: [Double] = [], shows: [Double] = []
+        for run in 0..<110 {
+            let zoom = try #require(
+                ZoomCommands.add(session.document, output: 100_000_000..<600_000_000, makeID: { $0 + String(format: "%08x", run) }))
+            let zoomed = clock.measure { #expect(session.perform(zoom) == .applied) }
+            #expect(session.undo() == .applied)
+            let word = try #require(
+                TranscriptCommands.correct(session.document, TranscriptWordRef(take: 0, word: 4500), text: "palabra\(run)"))
+            let corrected = clock.measure { #expect(session.perform(word) == .applied) }
+            #expect(session.undo() == .applied)
+            let show = try #require(VoiceCommands.setCaptionsShow(session.document, !session.document.captions.show))
+            let shown = clock.measure { #expect(session.perform(show) == .applied) }
+            #expect(session.undo() == .applied)
+            if run >= 10 {
+                zooms.append(milliseconds(zoomed))
+                corrections.append(milliseconds(corrected))
+                shows.append(milliseconds(shown))
+            }
+        }
+        print("with the translation, a zoom block added: \(summary(zooms))")
+        print("with the translation, a word corrected: \(summary(corrections))")
+        print("with the translation, the captions shown or hidden: \(summary(shows))")
+        #expect(session.document.captions.translation == first)
+        await session.close()
+    }
+}

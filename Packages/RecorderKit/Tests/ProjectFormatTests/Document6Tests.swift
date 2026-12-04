@@ -305,3 +305,51 @@ private func version5() throws -> JSONValue {
     #expect(CaptionTranslation.segmentLimit == 20_000)
     #expect(TranslatedSegment.textLimit == 2000)
 }
+
+/// A change of the captions that leaves their translation alone (showing them, their style) decodes them without it
+/// through the JSON the editor applies changes to, and keeps the translation as it is: the same document and JSON, or the
+/// same error, as `applying(_:)`. One that touches the translation, or the captions whole, decodes them whole.
+@Test func aChangeOfTheCaptionsKeepsTheirTranslation() throws {
+    let document = DocumentV6Example.document
+    let json = try #require(document.heldJSON())
+    func set(_ path: String, _ before: JSONValue, _ after: JSONValue) throws -> EditChange {
+        .set(path: try JSONPointer(path), before: before, after: after)
+    }
+    var style = document.captions.style
+    style.preset = document.captions.style.preset == .minimal ? .classic : .minimal
+    let captions = try JSONValue(encoding: document.captions)
+    let lists: [[EditChange]] = [
+        [try #require(document.setChange("/captions/show", !document.captions.show))],
+        [try #require(document.setChange("/captions/style/preset", document.captions.style.preset == .bold ? CaptionPreset.classic : .bold))],
+        [try #require(document.setChange("/captions/style", style))],
+        [try #require(document.setChange("/captions/show", !document.captions.show)), try #require(document.setChange("/aspect", Aspect.square))],
+        // The translation itself, and the captions whole.
+        [try #require(document.setChange("/captions/translation/segments/1/text", "everyone."))],
+        [try #require(document.setChange("/captions/show", !document.captions.show)),
+         try #require(document.setChange("/captions/translation", CaptionTranslation?.none))],
+        [try set("/captions", captions, try JSONValue(encoding: CaptionPlan(show: true, style: style)))],
+        // Refused, with the error of `applying(_:)`.
+        [try set("/captions/style/preset", .string("bold"), .string("loud"))],
+        [try set("/captions/extra", .null, .integer(1))],
+        [try set("/captions/translation/segments/0/by", .string("script"), .string("human"))],
+    ]
+    for (k, changes) in lists.enumerated() {
+        let expected = Result { () throws(EditChangeError) in try document.applying(changes) }
+        let fast = Result { () throws(EditChangeError) in try document.applying(changes, json: json) }
+        switch (expected, fast) {
+        case let (.success(a), .success(b)):
+            #expect(b.document == a, "\(k)")
+            #expect(b.json == (try JSONValue(encoding: a)), "\(k)")
+        case let (.failure(a), .failure(b)):
+            #expect(a == b, "\(k)")
+        default:
+            Issue.record("\(k): \(expected) and \(fast)")
+        }
+    }
+    // Shown and hidden again, from the JSON each gave: the translation never moves.
+    let show = try #require(document.setChange("/captions/show", !document.captions.show))
+    let shown = try document.applying([show], json: json)
+    #expect(shown.document.captions.translation == DocumentV6Example.translation)
+    let hidden = try shown.document.applying([show.inverse], json: shown.json)
+    #expect(hidden.document == document && hidden.json == json)
+}
