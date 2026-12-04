@@ -123,7 +123,7 @@ public struct ControlResponse: Codable, Equatable, Sendable {
     /// The index in `commands` of the command that failed.
     public var failedIndex: Int?
     /// `takeStatus`, and `takeWait` (also when it times out): where the take and the voice are.
-    public var status: TakeStatus?
+    public var status: AgentStatus?
     /// `takeStop`: the take's package, an absolute path.
     public var project: String?
     /// `scriptSet`: what keeps the voice from following the script, which was set all the same.
@@ -137,7 +137,7 @@ public struct ControlResponse: Codable, Equatable, Sendable {
     }
 
     public init(
-        handled: Bool, results: [CommandResult], error: APIError?, failedIndex: Int?, status: TakeStatus? = nil,
+        handled: Bool, results: [CommandResult], error: APIError?, failedIndex: Int?, status: AgentStatus? = nil,
         project: String? = nil, warning: String? = nil
     ) {
         self.handled = handled
@@ -161,7 +161,7 @@ public struct ControlResponse: Codable, Equatable, Sendable {
     }
 
     /// Done, an agent take's op, with what it asks for.
-    public static func agent(status: TakeStatus? = nil, project: String? = nil, warning: String? = nil) -> ControlResponse {
+    public static func agent(status: AgentStatus? = nil, project: String? = nil, warning: String? = nil) -> ControlResponse {
         ControlResponse(handled: true, results: [], error: nil, failedIndex: nil, status: status, project: project, warning: warning)
     }
 }

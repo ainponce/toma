@@ -60,7 +60,7 @@ public struct TakeSource: Codable, Equatable, Sendable {
 }
 
 /// Where the voice is in the teleprompter's script.
-public struct VoiceStatus: Codable, Equatable, Sendable {
+public struct AgentVoiceStatus: Codable, Equatable, Sendable {
     /// Whether the voice follows the script.
     public var following: Bool
     /// The voice's language (`en-US`).
@@ -102,16 +102,16 @@ public struct VoiceStatus: Codable, Equatable, Sendable {
 
 /// Where a take is: its `phase` (`idle`, `countingDown`, `starting`, `recording` or `stopping`), the countdown's
 /// seconds left, the seconds recorded, its package, whether the teleprompter holds (`scriptHold`) and the voice.
-public struct TakeStatus: Codable, Equatable, Sendable {
+public struct AgentStatus: Codable, Equatable, Sendable {
     public var phase: String
     public var countdown: Int?
     public var elapsed: Double?
     /// The take's package, an absolute path.
     public var project: String?
     public var held: Bool
-    public var voice: VoiceStatus
+    public var voice: AgentVoiceStatus
 
-    public init(phase: String, countdown: Int?, elapsed: Double?, project: String?, held: Bool, voice: VoiceStatus) {
+    public init(phase: String, countdown: Int?, elapsed: Double?, project: String?, held: Bool, voice: AgentVoiceStatus) {
         self.phase = phase
         self.countdown = countdown
         self.elapsed = elapsed

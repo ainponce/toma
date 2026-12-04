@@ -8,9 +8,9 @@ import Testing
 /// in version 1 of the messages; what an older `toma` sends and an older app answers reads as it did; and `AgentControl`
 /// says each failure as the API's error, with what to do. Over the socket: `ControlSocketTests`.
 @Suite struct AgentMessagesTests {
-    static let status = TakeStatus(
+    static let status = AgentStatus(
         phase: "recording", countdown: nil, elapsed: 12.5, project: "/Users/someone/Movies/Toma/Demo.toma", held: true,
-        voice: VoiceStatus(
+        voice: AgentVoiceStatus(
             following: true, language: "en-US", word: 42, words: 120, lastCue: "01-intro", nextCue: "rep", problem: nil))
 
     /// Every agent op, some more than once, with the fields it takes.
@@ -116,7 +116,7 @@ import Testing
     /// `take status --json`'s document: every key, a missing value as `null`; and one without them reads too.
     @Test func statusHasEveryKey() throws {
         var status = Self.status
-        status.voice = VoiceStatus(
+        status.voice = AgentVoiceStatus(
             following: false, language: nil, word: 0, words: 0, lastCue: nil, nextCue: nil, problem: "missingLanguage:en-US")
         let object = try #require(try JSONSerialization.jsonObject(with: ControlWire.line(status)) as? [String: Any])
         #expect(Set(object.keys) == ["phase", "countdown", "elapsed", "project", "held", "voice"])
@@ -125,15 +125,15 @@ import Testing
         #expect(Set(voice.keys) == ["following", "language", "word", "words", "lastCue", "nextCue", "problem"])
         #expect(voice["language"] is NSNull && voice["lastCue"] is NSNull && voice["nextCue"] is NSNull)
         #expect(voice["problem"] as? String == "missingLanguage:en-US")
-        #expect(try ControlWire.decode(TakeStatus.self, from: ControlWire.line(status).dropLast()) == status)
-        #expect(try text(VoiceStatus(following: true, language: "es", word: 3, words: 9, lastCue: "a", nextCue: nil, problem: nil))
+        #expect(try ControlWire.decode(AgentStatus.self, from: ControlWire.line(status).dropLast()) == status)
+        #expect(try text(AgentVoiceStatus(following: true, language: "es", word: 3, words: 9, lastCue: "a", nextCue: nil, problem: nil))
             == #"{"following":true,"language":"es","lastCue":"a","nextCue":null,"problem":null,"word":3,"words":9}"#)
 
         let sparse = #"{"held":false,"phase":"idle","voice":{"following":false,"word":0,"words":0}}"#
-        let read = try ControlWire.decode(TakeStatus.self, from: Data(sparse.utf8))
-        #expect(read == TakeStatus(
+        let read = try ControlWire.decode(AgentStatus.self, from: Data(sparse.utf8))
+        #expect(read == AgentStatus(
             phase: "idle", countdown: nil, elapsed: nil, project: nil, held: false,
-            voice: VoiceStatus(following: false, language: nil, word: 0, words: 0, lastCue: nil, nextCue: nil, problem: nil)))
+            voice: AgentVoiceStatus(following: false, language: nil, word: 0, words: 0, lastCue: nil, nextCue: nil, problem: nil)))
     }
 
     @Test func onlyTheAgentOpsNeedTheApp() {
