@@ -59,7 +59,7 @@ enum CLIFixtures {
 
     /// Runs `toma` with `arguments` (and `input` on its standard input) in `dir`, with the variables of `dir`; its
     /// standard output and standard error go to files, so neither fills up a pipe.
-    @concurrent static func toma(_ arguments: [String], in dir: URL, input: Data? = nil) async throws -> Run {
+    @concurrent static func toma(_ arguments: [String], in dir: URL, input: Data? = nil, extra: [String: String] = [:]) async throws -> Run {
         let id = UUID().uuidString
         let out = dir.appending(path: "stdout-\(id)"), err = dir.appending(path: "stderr-\(id)")
         FileManager.default.createFile(atPath: out.path, contents: nil)
@@ -72,7 +72,7 @@ enum CLIFixtures {
         process.executableURL = try executable
         process.arguments = arguments
         process.currentDirectoryURL = dir
-        process.environment = ProcessInfo.processInfo.environment.merging(variables(in: dir)) { $1 }
+        process.environment = ProcessInfo.processInfo.environment.merging(variables(in: dir)) { $1 }.merging(extra) { $1 }
         process.standardOutput = try FileHandle(forWritingTo: out)
         process.standardError = try FileHandle(forWritingTo: err)
         let stdin = Pipe()

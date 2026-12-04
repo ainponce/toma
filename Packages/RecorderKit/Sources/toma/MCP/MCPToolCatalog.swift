@@ -17,5 +17,14 @@ enum MCPToolCatalog {
         ShareTool(),
         SuggestChaptersTool(),
         ExportStatusTool(),
+        ScriptSetTool(),
+        ScriptHoldTool(),
+        ScriptReleaseTool(),
+        TakeStartTool(),
+        TakeStopTool(),
+        TakeStatusTool(),
+        TakeWaitTool(),
+        PointerMoveTool(),
+        PointerClickTool(),
     ]
 }
