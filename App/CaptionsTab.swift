@@ -227,7 +227,7 @@ private struct ProgressLine: View {
 }
 
 /// A sentence of the tab that says why something is not there.
-private struct CaptionsNote: View {
+struct CaptionsNote: View {
     private let text: Text
     private let warning: Bool
 

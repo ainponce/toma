@@ -16,6 +16,8 @@ struct CaptionStyleSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var style: CaptionStyle { captions.style }
+    /// Translated captions are shown a phrase at a time: there is no spoken word to highlight.
+    private var translated: Bool { captions.translation != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -60,6 +62,8 @@ struct CaptionStyleSection: View {
     private var controls: some View {
         VStack(alignment: .leading, spacing: 14) {
             Toggle("Show Captions", isOn: Binding(get: { captions.show }, set: { model.setCaptionsShow($0) }))
+            TranslateToRow(model: model, translation: captions.translation)
+                .disabled(!captions.show)
             Group {
                 CaptionPresetTiles(selected: style.preset, highlightColor: style.highlightColor) { model.setCaptionPreset($0) }
                 Picker("Size", selection: Binding(get: { style.size }, set: { size in model.changeCaptionStyle { $0.size = size } })) {
@@ -84,9 +88,17 @@ struct CaptionStyleSection: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle(
                         "Highlight the Word Being Said",
-                        isOn: Binding(get: { style.highlight }, set: { on in model.changeCaptionStyle { $0.highlight = on } }))
+                        isOn: Binding(get: { style.highlight }, set: { on in model.changeCaptionStyle { $0.highlight = on } })
+                    )
+                    .disabled(translated)
+                    if translated {
+                        Text("Translated captions don't highlight words.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     HighlightColorRow(model: model, color: style.highlightColor)
-                        .disabled(!style.highlight)
+                        .disabled(!style.highlight || translated)
                 }
             }
             .disabled(!captions.show)
