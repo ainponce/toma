@@ -22,13 +22,14 @@ import Testing
 
         let data = try Data(contentsOf: folder.appending(path: "edit.json"))
         #expect(EditDocument.writtenVersion(of: data) == version)
-        // An older one is read migrated: as this version writes it again, it is a document 5.
+        // An older one is read migrated: as this version writes it again, it is a document 6.
         let current = version == EditDocument.currentVersion ? try FormatDocs.json(data) : try JSONValue(encoding: EditDocument.decode(data))
         #expect(document.disagreements(in: current) == [], "document-\(version): edit.json")
+        #expect((try EditDocument.decode(data).captions.translation != nil) == (version >= 6), "document-\(version): its translation")
     }
 }
 
-@Test func version5ExampleIsWhatTheCodeWrites() throws {
+@Test func version6ExampleIsWhatTheCodeWrites() throws {
     if ProcessInfo.processInfo.environment["TOMA_RECORD_FORMAT_EXAMPLES"] == "1" {
         for version in 1...EditDocument.currentVersion {
             for (path, data) in try FormatExamples.files(version: version) {
@@ -119,7 +120,8 @@ enum FormatExamples {
 
     /// The document of `version`: the legacy one of the take, with what that version added and a user would leave in a
     /// small project (3: a transcript and its captions; 4: the recorded marker named; 5: the title, the summary and the
-    /// automatic zoom following the focus), written in that version as Toma writes `edit.json`.
+    /// automatic zoom following the focus; 6: the captions in English, a sentence from the script and one translated on
+    /// the Mac), written in that version as Toma writes `edit.json`.
     static func document(version: Int, take: TakeRecord, events: [InputEvent]) throws -> JSONValue {
         var document = EditDocument.legacy(take: take, events: events)
         document.logSequence = 1
@@ -140,6 +142,17 @@ enum FormatExamples {
             document.zoom.auto.enabled = true
             document.zoom.auto.followsFocus = true
             document.info = ProjectInfo(title: "Demo de Toma", summary: "Cómo grabar, editar y compartir.\nEn dos minutos.")
+        }
+        if version >= 6 {
+            document.captions.translation = CaptionTranslation(
+                from: "es-AR", language: "en",
+                segments: [
+                    TranslatedSegment(
+                        take: take.id, start: base.adding(seconds: 1), end: base.adding(seconds: 1.4), text: "Hello,", by: .script),
+                    TranslatedSegment(
+                        take: take.id, start: base.adding(seconds: 1.5), end: base.adding(seconds: 2.5), text: "this is Toma.",
+                        by: .device),
+                ])
         }
         let json = try JSONValue(encoding: document)
         guard version != EditDocument.currentVersion else { return json }

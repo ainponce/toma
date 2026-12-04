@@ -13449,6 +13449,17 @@
         }
       }
     },
+    "Translate Captions" : {
+      "comment" : "Undo label (Edit ▸ Undo «…»): the captions were translated into another language, or back to the one spoken",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traducir los subtítulos"
+          }
+        }
+      }
+    },
     "Transparent background, to edit in Final Cut or another editor. The largest files." : {
       "comment" : "The export sheet: when to pick ProRes 4444",
       "localizations" : {

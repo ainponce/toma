@@ -159,6 +159,20 @@ extension DocumentProblem {
             "annotation \(annotation) is a clip anchored to the take: a clip plays over the output only"
         case let .infoTooLong(field):
             "the \(field) is longer than \(field == "title" ? ProjectInfo.titleLimit : ProjectInfo.summaryLimit) characters"
+        case let .translationLanguageEmpty(field):
+            field == "from"
+                ? "the captions' translation does not say what language it is from" : "the captions' translation has no language"
+        case .translationTooManySegments:
+            "the captions' translation has more than \(CaptionTranslation.segmentLimit) segments"
+        case let .translationUnknownTake(segment):
+            "segment \(segment) of the captions' translation is of a take the transcript does not have"
+        case let .translationEmptySegment(segment):
+            "segment \(segment) of the captions' translation does not end after its start"
+        case let .translationTextLength(segment):
+            "the text of segment \(segment) of the captions' translation is empty or longer than "
+                + "\(TranslatedSegment.textLimit) characters"
+        case let .translationOutOfOrder(segment):
+            "segment \(segment) of the captions' translation starts before the end of an earlier segment of its take"
         }
     }
 }

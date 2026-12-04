@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Toma edit document",
-  "description": "edit.json at the root of a Toma package, documentVersion 5 (format 1.0): what the output is made of and how it looks. A reader of version 5 reads versions 1 to 4 migrated and refuses a newer one; this schema is the shape of version 5. Written with its keys in alphabetical order, indented, optional fields left out (never null). Source times are HostTime of the take in ns; output times, ns of output. A reader ignores keys it does not know, but an unknown value of a closed list makes the document invalid. See docs/format/README.md, from \"Cambios de la versión 3\" to \"Cambios del documento 5\".",
+  "description": "edit.json at the root of a Toma package, documentVersion 6 (format 1.0): what the output is made of and how it looks. A reader of version 6 reads versions 1 to 5 migrated and refuses a newer one; this schema is the shape of version 6. Written with its keys in alphabetical order, indented, optional fields left out (never null). Source times are HostTime of the take in ns; output times, ns of output. A reader ignores keys it does not know, but an unknown value of a closed list makes the document invalid. See docs/format/README.md, from \"Cambios de la versión 3\" to \"Cambios del documento 6\".",
   "type": "object",
   "properties": {
-    "documentVersion": {"description": "The document's version.", "const": 5},
+    "documentVersion": {"description": "The document's version.", "const": 6},
     "logSequence": {
       "description": "The seq of the last line of edit-log.jsonl this document includes.",
       "type": "integer"
@@ -689,7 +689,7 @@
       "required": ["language", "engine", "takes"]
     },
     "captionPlan": {
-      "description": "The captions (captionLines-1, captionStyle-1).",
+      "description": "The captions (captionLines-1, or translatedCaptions-1 with a translation; captionStyle-1).",
       "type": "object",
       "properties": {
         "show": {"type": "boolean"},
@@ -712,9 +712,42 @@
             "highlightColor": {"$ref": "#/$defs/rgba"}
           },
           "required": ["preset", "size", "position", "uppercase", "highlight", "highlightColor"]
+        },
+        "translation": {
+          "description": "Version 6: missing while the captions are in the language spoken, the transcript's words.",
+          "$ref": "#/$defs/captionTranslation"
         }
       },
       "required": ["show", "style"]
+    },
+    "captionTranslation": {
+      "description": "The captions in another language (translatedCaptions-1): stretches of the takes' source with their text already translated. Its rules beyond its shape (languages not empty, a take of the transcript, start before end, a text of 1 to 2000 characters as a person sees them, within a take in the order of their start and never overlapping, up to 20000 segments) are problems of the document, not of its shape.",
+      "type": "object",
+      "properties": {
+        "from": {"description": "BCP 47: the transcript's language when it was translated.", "type": "string"},
+        "language": {"description": "BCP 47: the captions' language.", "type": "string"},
+        "segments": {
+          "description": "Up to 20000; within a take, in the order of their start and never overlapping.",
+          "type": "array",
+          "items": {
+            "description": "A stretch of a take's source and its text in the captions' language.",
+            "type": "object",
+            "properties": {
+              "take": {"description": "A take of the transcript.", "type": "string"},
+              "start": {"$ref": "#/$defs/sourceTime"},
+              "end": {"description": "Excluded; after start.", "$ref": "#/$defs/sourceTime"},
+              "text": {"description": "1 to 2000 characters, already translated.", "type": "string"},
+              "by": {
+                "description": "script, the script's translation, or device, translated on the Mac.",
+                "type": "string",
+                "enum": ["script", "device"]
+              }
+            },
+            "required": ["take", "start", "end", "text", "by"]
+          }
+        }
+      },
+      "required": ["from", "language", "segments"]
     },
     "privacyPlan": {
       "description": "The privacy blocks (privacy-1).",

@@ -57,6 +57,20 @@ import Testing
         }
     }
 
+    /// The rules of the captions' translation (document 6), each said in a sentence of its own.
+    @Test func translationProblemsAreSaid() {
+        let problems: [DocumentProblem] = [
+            .translationLanguageEmpty(field: "language"), .translationLanguageEmpty(field: "from"), .translationTooManySegments,
+            .translationUnknownTake(segment: 3), .translationEmptySegment(segment: 4), .translationTextLength(segment: 5),
+            .translationOutOfOrder(segment: 6),
+        ]
+        let sentences = problems.map(\.sentence)
+        #expect(Set(sentences).count == problems.count)
+        #expect(sentences[2] == "the captions' translation has more than 20000 segments")
+        #expect(sentences[3] == "segment 3 of the captions' translation is of a take the transcript does not have")
+        #expect(sentences[5] == "the text of segment 5 of the captions' translation is empty or longer than 2000 characters")
+    }
+
     @MainActor @Test func notAProjectIsNotValid() async throws {
         try await withTemporaryDirectory { dir in
             let environment = APIFixtures.environment(in: dir)

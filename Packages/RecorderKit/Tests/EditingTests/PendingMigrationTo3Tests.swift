@@ -389,7 +389,7 @@ private enum To3 {
         #expect(To3.state(session.document) == To3.state(created))
         #expect(session.document.documentVersion == EditDocument.currentVersion)
         #expect(session.undo() == .refused)
-        #expect(await session.flushed() == 8)
+        #expect(await session.flushed() == 9)
         let undone = session.document
         await session.close()
 
@@ -500,13 +500,16 @@ private enum To3 {
         #expect(try treeHash(url) == unchanged)
         let session = try await To3.open(url, To3.context(caches: caches))
         #expect(session.perform(try To3.padding(session.document, 0.1)) == .applied)
-        #expect(await session.flushed() == 5)
+        #expect(await session.flushed() == 6)
         let entries = try To3.read(url).entries
         #expect(
-            Array(entries[1...3])
-                == [.migrate(seq: 2, from: 2, to: 3), .migrate(seq: 3, from: 3, to: 4), .migrate(seq: 4, from: 4, to: 5)])
-        if case let .do(seq, _, label, _, _) = entries[4] {
-            #expect((seq, label) == (5, "style.padding"))
+            Array(entries[1...4])
+                == [
+                    .migrate(seq: 2, from: 2, to: 3), .migrate(seq: 3, from: 3, to: 4), .migrate(seq: 4, from: 4, to: 5),
+                    .migrate(seq: 5, from: 5, to: 6),
+                ])
+        if case let .do(seq, _, label, _, _) = entries[5] {
+            #expect((seq, label) == (6, "style.padding"))
         } else {
             Issue.record("no do line: \(entries)")
         }
@@ -561,7 +564,7 @@ private enum To3 {
         #expect(session.redo() == .applied)
         #expect(session.document.transcript == transcript)
         #expect(session.undo() == .applied)
-        #expect(await session.flushed() == 8)
+        #expect(await session.flushed() == 9)
         await session.close()
         let lines = try To3.lines(url)
         #expect(lines.contains { $0.contains(#""before":null"#) && $0.contains(#""path":"/transcript""#) })
@@ -573,7 +576,7 @@ private enum To3 {
         let compacting = To3.context(caches: caches, compaction: (maxBytes: .max, maxEntries: 3))
         let again = try await To3.open(url, compacting)
         let compacted = try To3.read(url)
-        #expect(compacted.entries.count < 7)
+        #expect(compacted.entries.count < 8)
         #expect(compacted.createVersion == 2)
         #expect(again.document.transcript == nil)
         #expect(again.redoLabel == .transcriptCreate)
@@ -933,7 +936,7 @@ extension JSONValue {
         // A redo and its undo, which the compaction drops.
         #expect(session.redo() == .applied)
         #expect(session.undo() == .applied)
-        #expect(await session.flushed() == 12)
+        #expect(await session.flushed() == 13)
         await session.close()
         #expect(To3.state(try To3.replay(url).document) == To3.state(document))
 
@@ -943,7 +946,7 @@ extension JSONValue {
         #expect(again.notices.isEmpty)
         let read = try To3.read(url)
         #expect(read.createVersion == 2)
-        #expect(read.entries.count < 11)
+        #expect(read.entries.count < 12)
         if read.entries.count > 1, case .migrate(_, 2, 3) = read.entries[1] {} else { Issue.record("the migrate after the create: \(read.entries)") }
         #expect(To3.state(again.document) == To3.state(document))
         #expect(again.redoLabel == .volume)
@@ -1033,8 +1036,9 @@ extension JSONValue {
         #expect(label.rawValue == raw)
         #expect(EditLabel(rawValue: raw) == label)
     }
-    // And after them, the 25 of phase 3 and the 2 of phases 4 and 5.
-    #expect(EditLabel.allCases.count == 33 + 25 + 25 + 2)
+    // And after them, the 25 of phase 3, the 2 of phases 4 and 5, `marker.chapters` (5b) and `captions.translation`
+    // (document 6).
+    #expect(EditLabel.allCases.count == 33 + 25 + 25 + 2 + 1 + 1)
     #expect(Array(EditLabel.allCases[33..<(33 + 25)]) == labels.map(\.0))
     #expect(EditCollection.privacyBlocks.rawValue == "/privacy/blocks")
     #expect(EditCollection.transcriptTakes.rawValue == "/transcript/takes")

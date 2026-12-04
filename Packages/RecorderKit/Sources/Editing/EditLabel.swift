@@ -3,8 +3,8 @@ import ProjectFormat
 
 /// The action an undo step is, for the Edit menu's "Undo «action»" (the 21 undo labels of design §5.11, the 12 of the
 /// 1c design §13.1 after them, the 25 of phase 2 design §8 after those, the 25 of phase 3 design §10 after those, and
-/// those of phases 4 and 5 last). Its raw value is the `label` of a `do` line of `edit-log.jsonl`, so the names never
-/// change; the app localizes them.
+/// those of phases 4 and 5 and of the document 6 last). Its raw value is the `label` of a `do` line of `edit-log.jsonl`,
+/// so the names never change; the app localizes them.
 public enum EditLabel: String, Codable, Sendable, CaseIterable {
     case split, delete, trim, speed
     case zoomAdd = "zoom.add", zoomMove = "zoom.move", zoomChange = "zoom.change", zoomDelete = "zoom.delete"
@@ -51,6 +51,8 @@ public enum EditLabel: String, Codable, Sendable, CaseIterable {
     case projectTitle = "project.title", projectSummary = "project.summary"
     // Milestone 5b: the chapters the user accepted from the AI's proposal, added as markers in one step.
     case markerChapters = "marker.chapters"
+    // Version 6 (subtítulos traducidos design): the captions' translation put in, replaced or taken away.
+    case captionsTranslation = "captions.translation"
 }
 
 /// What one command changes, before it is a line of the log: its changes, and the grouping key of design §6.4.

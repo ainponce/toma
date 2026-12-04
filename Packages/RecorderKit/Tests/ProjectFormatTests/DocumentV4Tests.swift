@@ -859,7 +859,7 @@ private let addedFrom3: [String: JSONValue] = [
     #expect(DocumentMigration.addedPlaces[3] == [
         "/annotations", "/markers", "/music", "/sequence/*/audioShift", "/zoom/auto/mode", "/audio/tracks/*/ranges",
     ])
-    #expect(DocumentMigration.addedPlaces.keys.sorted() == [1, 2, 3, 4])
+    #expect(DocumentMigration.addedPlaces.keys.sorted() == [1, 2, 3, 4, 5])
     var rest = migrated
     rest["documentVersion"] = .integer(3)
     for (place, value) in addedFrom3 {
@@ -918,9 +918,10 @@ private let addedFrom3: [String: JSONValue] = [
     #expect(throws: EditChangeError.invalidDocument("/sequence/1")) { try DocumentMigration.migrate(clipNotAnObject, from: 3) }
 
     #expect(DocumentMigration.isAdditive(from: 3))
-    // From 4 too, since phases 4 and 5 (`Document5Tests`).
+    // From 4 too, since phases 4 and 5 (`Document5Tests`), and from 5 since the translated captions (`Document6Tests`).
     #expect(DocumentMigration.isAdditive(from: 4))
-    #expect(!DocumentMigration.isAdditive(from: 5))
+    #expect(DocumentMigration.isAdditive(from: 5))
+    #expect(!DocumentMigration.isAdditive(from: 6))
     for (document, version) in [(v3, 2), (v3, 4), (migrated, 3), (migrated, 5)] {
         #expect(throws: EditChangeError.invalidDocument("/documentVersion"), "\(version)") {
             try DocumentMigration.migrate(document, from: version)
@@ -1221,26 +1222,26 @@ private let addedFrom3: [String: JSONValue] = [
     }
 }
 
-@Test func version6IsRefused() throws {
-    // Of version 6 since phases 4 and 5, whose document is of version 5.
-    #expect(throws: EditDocumentError.newerVersion(6)) {
-        try EditDocument.decode(Data(#"{"documentVersion":6,"aspect":"4:3"}"#.utf8))
+@Test func version7IsRefused() throws {
+    // Of version 7 since the translated captions, whose document is of version 6.
+    #expect(throws: EditDocumentError.newerVersion(7)) {
+        try EditDocument.decode(Data(#"{"documentVersion":7,"aspect":"4:3"}"#.utf8))
     }
-    let newer = DocumentV4Example.canonical.replacingOccurrences(of: "\"documentVersion\" : 4", with: "\"documentVersion\" : 6")
+    let newer = DocumentV4Example.canonical.replacingOccurrences(of: "\"documentVersion\" : 4", with: "\"documentVersion\" : 7")
     #expect(newer != DocumentV4Example.canonical)
-    #expect(throws: EditDocumentError.newerVersion(6)) { try EditDocument.decode(Data(newer.utf8)) }
-    #expect(throws: EditDocumentError.newerVersion(6)) { try EditDocument.decode(json: parsed(newer)) }
-    // Inside the `create` of a log too, and a `migrate` to 6.
-    let line = #"{"app":{"name":"Toma","version":"0.7.0"},"document":"# + (try compact(parsed(newer))) + #","seq":1,"type":"create"}"#
-    #expect(throws: EditDocumentError.newerVersion(6)) { try EditLogEntry(jsonLine: line) }
+    #expect(throws: EditDocumentError.newerVersion(7)) { try EditDocument.decode(Data(newer.utf8)) }
+    #expect(throws: EditDocumentError.newerVersion(7)) { try EditDocument.decode(json: parsed(newer)) }
+    // Inside the `create` of a log too, and a `migrate` to 7.
+    let line = #"{"app":{"name":"Toma","version":"0.8.0"},"document":"# + (try compact(parsed(newer))) + #","seq":1,"type":"create"}"#
+    #expect(throws: EditDocumentError.newerVersion(7)) { try EditLogEntry(jsonLine: line) }
     try withTemporaryDirectory { dir in
         let url = dir.appending(path: "edit-log.jsonl")
         try Data((line + "\n").utf8).write(to: url)
-        #expect(throws: EditDocumentError.newerVersion(6)) { try EditLogReader.read(url) }
+        #expect(throws: EditDocumentError.newerVersion(7)) { try EditLogReader.read(url) }
         let create = EditLogEntry.create(seq: 1, document: DocumentV4Example.document, app: AppInfo(name: "Toma", version: "0.5.0"))
-        let migrate = try EditLogEntry.migrate(seq: 2, from: 5, to: 6).jsonLine()
+        let migrate = try EditLogEntry.migrate(seq: 2, from: 6, to: 7).jsonLine()
         try Data((try create.jsonLine() + "\n" + migrate + "\n").utf8).write(to: url)
-        #expect(throws: EditDocumentError.newerVersion(6)) { try EditLogReader.read(url) }
+        #expect(throws: EditDocumentError.newerVersion(7)) { try EditLogReader.read(url) }
         // A `migrate` to 4 is one this app follows.
         let v3 = EditLogEntry.create(seq: 1, document: DocumentV3Example.document, app: AppInfo(name: "Toma", version: "0.4.0"))
         try Data((try v3.jsonLine(writingDocumentAt: 3) + "\n" + EditLogEntry.migrate(seq: 2, from: 3, to: 4).jsonLine() + "\n").utf8)
