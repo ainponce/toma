@@ -140,10 +140,10 @@ private enum Info {
     let longer = try Info.applied(InfoCommands.setSummary(long, String(repeating: "s", count: 2500)), to: long)
     #expect(longer.info?.summary.count == ProjectInfo.summaryLimit)
     #expect(DocumentRules.problems(in: longer).isEmpty)
-    // The labels are the last two, with their names in the log.
+    // The labels come after those of phase 3, with their names in the log.
     #expect(EditLabel.projectTitle.rawValue == "project.title")
     #expect(EditLabel.projectSummary.rawValue == "project.summary")
-    #expect(Array(EditLabel.allCases.suffix(3).prefix(2)) == [.projectTitle, .projectSummary])
+    #expect(Array(EditLabel.allCases.suffix(4).prefix(2)) == [.projectTitle, .projectSummary])
 }
 
 @Test func emptyTitleAndSummaryRemoveInfo() throws {
@@ -180,12 +180,13 @@ private enum Info {
         #expect(EditDocument.writtenVersion(of: snapshot) == 4)
         #expect(try EditLogReader.read(package.editLogURL).createVersion == 4)
 
-        // Opened, read as the export reads it, and closed without an edit: version 5 in memory, nothing on disk.
+        // Opened, read as the export reads it, and closed without an edit: the current version in memory (6 since the
+        // translated captions), nothing on disk.
         let context = Info.context(caches: dir.appending(path: "Caches"))
         let session = try await EditSession.open(url, take: nil, context: context)
         #expect(session.access == .editable)
         #expect(session.notices.isEmpty)
-        #expect(session.document.documentVersion == 5)
+        #expect(session.document.documentVersion == EditDocument.currentVersion)
         #expect(session.document.info == nil)
         #expect(session.document.zoom.auto.followsFocus == false)
         #expect(session.document.markers.items == [Info.marker])
@@ -221,17 +222,20 @@ private enum Info {
         let step = try #require(InfoCommands.setTitle(session.document, "Demo de Toma"))
         #expect(session.perform(step) == .applied)
         #expect(session.document.info == ProjectInfo(title: "Demo de Toma", summary: ""))
-        #expect(await session.flushed() == 7)
+        #expect(await session.flushed() == 8)
 
-        // The `migrate` from 4 to 5 and the step, in one write after the lines of phase 3.
+        // The `migrate`s from 4 to 5 and from 5 to 6 (since the translated captions) and the step, in one write after the
+        // lines of phase 3.
         let lines = try Info.lines(url)
         #expect(Array(lines.prefix(5)) == before)
-        #expect(lines.count == 7)
+        #expect(lines.count == 8)
         let entries = try EditLogReader.read(package.editLogURL).entries
         #expect(entries[5] == .migrate(seq: 6, from: 4, to: 5))
         #expect(lines[5] == #"{"from":4,"seq":6,"to":5,"type":"migrate"}"#)
-        if case let .do(seq, group, label, changes, _) = entries[6] {
-            #expect((seq, group, label) == (7, 7, "project.title"))
+        #expect(entries[6] == .migrate(seq: 7, from: 5, to: 6))
+        #expect(lines[6] == #"{"from":5,"seq":7,"to":6,"type":"migrate"}"#)
+        if case let .do(seq, group, label, changes, _) = entries[7] {
+            #expect((seq, group, label) == (8, 8, "project.title"))
             #expect(changes == step.changes)
         } else {
             Issue.record("no do line: \(entries)")
@@ -240,23 +244,23 @@ private enum Info {
         #expect(writes.all.first == Array(lines.dropFirst(5).map { $0 + "\n" }.joined().utf8))
         #expect(try EditLogReader.read(package.editLogURL).createVersion == 4)
 
-        // One undo takes the title away, never the migration; the snapshot at closing is of version 5.
+        // One undo takes the title away, never the migration; the snapshot at closing is of the current version.
         #expect(session.undoLabel == .projectTitle)
         #expect(session.undo() == .applied)
         #expect(session.document.info == nil)
-        #expect(session.document.documentVersion == 5)
+        #expect(session.document.documentVersion == EditDocument.currentVersion)
         #expect(session.undoLabel == .markerAdd)
         #expect(session.redo() == .applied)
-        #expect(await session.flushed() == 9)
+        #expect(await session.flushed() == 10)
         await session.close()
         let snapshot = try Data(contentsOf: package.editURL)
-        #expect(EditDocument.writtenVersion(of: snapshot) == 5)
+        #expect(EditDocument.writtenVersion(of: snapshot) == EditDocument.currentVersion)
         let text = String(decoding: snapshot, as: UTF8.self)
         #expect(text.contains("\"followsFocus\" : false"))
         #expect(text.contains("\"title\" : \"Demo de Toma\""))
         #expect(try EditDocument.decode(snapshot) == session.document)
         let context = Info.context(caches: caches)
-        #expect(try EditSession.readDocumentWithDiskVersion(url, take: nil, context: context).diskVersion == 5)
+        #expect(try EditSession.readDocumentWithDiskVersion(url, take: nil, context: context).diskVersion == EditDocument.currentVersion)
         let reopened = try await EditSession.open(url, take: nil, context: context)
         #expect(reopened.documentIsCurrentOnDisk)
         #expect(reopened.document.info == ProjectInfo(title: "Demo de Toma", summary: ""))

@@ -1,6 +1,6 @@
 # Formato de proyecto de Toma
 
-**Formato 1.0** (manifiesto 1–5, documento 1–5): estable. Este documento es la referencia del formato: qué guarda un paquete `.toma`, cómo se escribe y cómo se lee, con sus [esquemas JSON y sus ejemplos](#esquemas-y-ejemplos). Los paquetes nuevos se crean con `formatVersion: 3` y suben a 4 o a 5 solo cuando usan lo que esas versiones agregan; el documento de edición que se escribe hoy es el 5. Los lectores de esta versión leen también los paquetes de las versiones 1 a 4 y los documentos 1 a 4, que se quedan en su versión hasta que el usuario los edita (ver [Cambios de la versión 3](#cambios-de-la-versión-3) y [Cambios del documento 5](#cambios-del-documento-5)).
+**Formato 1.0** (manifiesto 1–5, documento 1–6): estable. Este documento es la referencia del formato: qué guarda un paquete `.toma`, cómo se escribe y cómo se lee, con sus [esquemas JSON y sus ejemplos](#esquemas-y-ejemplos). Los paquetes nuevos se crean con `formatVersion: 3` y suben a 4 o a 5 solo cuando usan lo que esas versiones agregan; el documento de edición que se escribe hoy es el 6. Los lectores de esta versión leen también los paquetes de las versiones 1 a 4 y los documentos 1 a 5, que se quedan en su versión hasta que el usuario los edita (ver [Cambios de la versión 3](#cambios-de-la-versión-3), [Cambios del documento 5](#cambios-del-documento-5) y [Cambios del documento 6](#cambios-del-documento-6)).
 
 El formato es público para que cualquier herramienta pueda leer, verificar o recuperar una grabación sin la app. Las reglas de este documento son las que sigue el código de `Packages/RecorderKit/Sources/ProjectFormat`, y la API de proyectos (`ProjectAPI`, la línea de comandos `toma` y su servidor MCP) edita con ellas y con los mismos comandos que la app (ver [La API y sus errores](#la-api-y-sus-errores)).
 
@@ -13,7 +13,7 @@ Desde el formato 1.0, el formato cambia solo de estas maneras:
 - **Nada se borra ni se renombra dentro de una versión mayor**: ni una clave, ni un valor, ni un tipo de evento, ni un comando o un código de error de la API. Hacerlo es el formato 2.0, que un lector de 1.x rechaza como más nuevo (`newerVersion`), nunca como dañado.
 - **Los ids de algoritmo son contratos.** Lo que tiene un aspecto definido en código se guarda con su versión en el id (`autoZoom-1`, `ripple-1`, `aurora-1`, `captionStyle-1`, `cameraLayout-1`, `music-1`…): un id da siempre el mismo resultado, cuadro por cuadro y muestra por muestra. Otro resultado es otro id, y el código conserva los de antes. Los resortes y las medidas se guardan como números por lo mismo: una versión nueva de la app no cambia lo que un proyecto ya guardó.
 - **Las reglas de escritura no cambian**: JSON UTF-8 con las claves en orden alfabético y sin escapar `/`; los campos opcionales se omiten, nunca se escriben como `null`; los números enteros, sin decimales; las fechas, en ISO 8601 en segundos enteros; los tiempos de la fuente, en `HostTime` (ns, enteros), y los de salida, en ns enteros.
-- **Un texto con límite se cuenta en caracteres como los ve una persona** (grupos de grafemas, `String.count` en Swift): un emoji de varios escalares o una letra con su acento combinado son un carácter. Así se cuentan el título (200) y el resumen (2000) del proyecto y el nombre de un marcador (100). Por eso los esquemas no usan `maxLength`, que cuenta puntos de código y rechazaría un título que la app acepta: el límite va en la descripción del campo y lo comprueban las reglas del documento (`DocumentRules`); los comandos de la API recortan un texto más largo.
+- **Un texto con límite se cuenta en caracteres como los ve una persona** (grupos de grafemas, `String.count` en Swift): un emoji de varios escalares o una letra con su acento combinado son un carácter. Así se cuentan el título (200) y el resumen (2000) del proyecto, el nombre de un marcador (100) y el texto de un segmento de los subtítulos traducidos (2000). Por eso los esquemas no usan `maxLength`, que cuenta puntos de código y rechazaría un título que la app acepta: el límite va en la descripción del campo y lo comprueban las reglas del documento (`DocumentRules`); los comandos de la API recortan un texto más largo.
 - **Qué cubre el formato 1.0**: `manifest.json`, `events.jsonl`, `edit.json` y `edit-log.jsonl`, los demás archivos del paquete que describe este documento, y los comandos y los códigos de error de la API. Lo que vive fuera del paquete (las cachés, la biblioteca, los estilos guardados) y las interfaces del código no son parte del formato.
 
 ## Versiones
@@ -39,6 +39,7 @@ El documento de edición (`documentVersion`), que no cambia la versión del paqu
 | 3 | fase 2 | La transcripción, los subtítulos, los bloques de privacidad, las teclas en pantalla, el formato como la grabación, el marco de dispositivo, Seguir el cursor, el fondo, el encuadre, el color y la sincronía de la cámara, la limpieza de las pistas y Normalizar | [Cambios del documento 3](#cambios-del-documento-3) |
 | 4 | fase 3 | Las anotaciones, la música, los marcadores, los clips con contenido (cuadro congelado, placa, clip importado), el corte J o L del audio, los modos del zoom con su lupa y los tramos de volumen | [Cambios del documento 4](#cambios-del-documento-4) |
 | 5 | fases 4 y 5 | El título y el resumen del proyecto (`info`) y el zoom automático que sigue el foco del teclado (`zoom.auto.followsFocus`) | [Cambios del documento 5](#cambios-del-documento-5) |
+| 6 | subtítulos traducidos | Los subtítulos en otro idioma que el hablado, con sus segmentos ya traducidos (`captions.translation`) | [Cambios del documento 6](#cambios-del-documento-6) |
 
 ## Esquemas y ejemplos
 
@@ -48,7 +49,7 @@ Los esquemas JSON (draft 2020-12) de [`schema/`](schema/) describen la forma de 
 |---|---|
 | [`schema/manifest.schema.json`](schema/manifest.schema.json) | `manifest.json`, de las versiones 1 a 5 |
 | [`schema/events.schema.json`](schema/events.schema.json) | Una línea de `events.jsonl` |
-| [`schema/edit-document.schema.json`](schema/edit-document.schema.json) | `edit.json` en el documento 5, y el documento del `create` de `edit-log.jsonl`. Uno más viejo se valida migrado, como lo lee la app |
+| [`schema/edit-document.schema.json`](schema/edit-document.schema.json) | `edit.json` en el documento 6, y el documento del `create` de `edit-log.jsonl`. Uno más viejo se valida migrado, como lo lee la app |
 | [`schema/edit-command.schema.json`](schema/edit-command.schema.json) | Un comando de la API (ver [Los comandos](#los-comandos)). Se escribe desde el código (`CommandSchema.document`), y el servidor MCP da la misma forma sin `$ref` (`CommandSchema.inline`) |
 
 - **Qué usan.** `$defs` y `$ref`; `type`, `enum`, `const`, `properties`, `required` e `items`; `minimum`, `maximum`, `minItems` y `maxItems`; `additionalProperties` solo como el esquema de los valores de un mapa (`audio.tracks`, `camera.initial`); `allOf` con `if` y `then` para los objetos con `type`, que dicen qué campos lleva cada uno, y `oneOf` en los comandos. Nunca `additionalProperties: false`: un lector ignora las claves que no conoce.
@@ -65,8 +66,9 @@ Los ejemplos de [`examples/`](examples/) son un paquete mínimo por versión del
 | [`examples/document-3/`](examples/document-3/) | Más una transcripción y sus subtítulos |
 | [`examples/document-4/`](examples/document-4/) | Más el marcador grabado, con nombre |
 | [`examples/document-5/`](examples/document-5/) | Más el título, el resumen y el zoom automático que sigue el foco, con los eventos `focus` de la toma |
+| [`examples/document-6/`](examples/document-6/) | Más los subtítulos en inglés: una frase con la traducción del guion y otra traducida en la Mac |
 
-El 5 es lo que escribe el código de hoy (`version5ExampleIsWhatTheCodeWrites`; con `TOMA_RECORD_FORMAT_EXAMPLES=1` se vuelve a escribir). Los de antes son lo que escribieron las apps de su versión y no cambian.
+El 6 es lo que escribe el código de hoy (`version6ExampleIsWhatTheCodeWrites`; con `TOMA_RECORD_FORMAT_EXAMPLES=1` se vuelve a escribir). Los de antes son lo que escribieron las apps de su versión y no cambian.
 
 ## La API y sus errores
 
@@ -2776,3 +2778,78 @@ Replay/
 - **Nunca tiene el secreto**: la clave secreta vive solo en el Llavero. La única firma que guarda es la de la URL de un link firmado, que es lo que la persona comparte.
   - **El documento** (`ReplayDocument`) es el de una toma recién grabada (`NewDocument`) con la secuencia desde el corte (fuera los clips que terminan antes; el que lo cruza empieza ahí) y los bloques de `autoZoom-1` planeados de nuevo sobre ella. Va como la línea `create` (seq 1) de `edit-log.jsonl`, escrita en la versión más vieja que lo tiene, nunca menos de 2; sin `edit.json`, que escribe la primera sesión al cerrar. La imagen de fondo del estilo de los proyectos nuevos se copia a `assets/`, como en la primera apertura de una toma nueva.
   - **Cómo se guarda** (`ReplaySaver`): todo se arma en una carpeta oculta del folder de proyectos, `.<UUID>.replay-saving` (sin `.toma`: ni la biblioteca ni la recuperación la ven): los segmentos y los PNG del cursor que nombran los eventos guardados (y `wallpapers/` si hay) se clonan con APFS (`fclonefileat`; en un disco que no clona, se copian y se sincronizan con `F_FULLFSYNC`), y se escriben `events.jsonl`, `manifest.json` y `edit-log.jsonl`. Nada más del paquete de trabajo pasa: ni la marca `replay-scratch`, ni los `events-NNNN.jsonl`, ni el `recording.lock`. Con todo sincronizado, la carpeta se renombra entera con `RENAME_EXCL` a «Repetición <fecha>.toma» (« 2», « 3»… si el nombre está tomado): el proyecto está entero o no está, y nunca se escribe sobre uno que existe. Mientras la arma, el guardado tiene tomado el `flock` de `.save.lock` dentro de la carpeta oculta (`RecordingLock`; el sistema lo suelta si el proceso muere) y lo suelta, borrando el archivo del proyecto, recién después del rename. Ante una falla se borra lo oculto; lo que deja un cierre forzado lo borra `ReplaySaver.removeAbandonedSaves` al abrir la app: una carpeta oculta cuyo `.save.lock` está libre, o una sin `.save.lock` que no cambió en un minuto (el guardado crea la carpeta un instante antes que el lock); nunca una cuyo lock tiene otro (un guardado de este proceso o de otro). El nombre se comprueba antes de todo, con las reglas de la biblioteca (`ProjectNames`: hasta 200 bytes, sin `/`, `:`, `.` al principio ni caracteres de control), y los guardados van de a uno.
+
+## Cambios del documento 6
+
+Con los subtítulos traducidos, el documento de edición es la versión 6 (`EditDocument.currentVersion`): una sola versión nueva, aditiva, con un solo miembro opcional, la traducción de los subtítulos. La transcripción no cambia: sigue en el idioma hablado, y se puede seguir cortando por texto, corrigiendo y volviendo a transcribir; la traducción es otra capa. La versión del documento no cambia la del paquete; un lector del documento 6 lee los documentos 1 a 5 migrándolos y rechaza el 7 o uno más nuevo (`newerVersion`), esté en `edit.json` o en el `create` del registro.
+
+| Lugar | Qué es | Legado (lo que escribe la migración) |
+|---|---|---|
+| `captions.translation` | Opcional: los subtítulos en otro idioma que el hablado (`CaptionTranslation`) | Ausente |
+| `captions.translation.from` | El idioma de la transcripción cuando se tradujo, en BCP 47 (`es-MX`) | — |
+| `captions.translation.language` | El idioma de los subtítulos, en BCP 47 (`en`) | — |
+| `captions.translation.segments[]` | Hasta 20 000 (`CaptionTranslation.segmentLimit`). Cada uno es un tramo de la fuente de una toma con su texto ya traducido: `take` (una toma de la transcripción), `start` y `end` (`HostTime` de la fuente, `end` excluido), `text` (de 1 a 2000 caracteres, `TranslatedSegment.textLimit`) y `by`. En una misma toma van ordenados por `start` y no se superponen | — |
+| `captions.translation.segments[].by` | De dónde sale el texto: `script` (la traducción que trajo el guion) o `device` (traducido en la Mac). Una lista cerrada, nueva en el documento 6 | — |
+
+Un documento 6 con una traducción, en la parte que cambia (el ejemplo [`examples/document-6/`](examples/document-6/)):
+
+```json
+{
+  "captions" : {
+    "show" : true,
+    "style" : { … },
+    "translation" : {
+      "from" : "es-AR",
+      "language" : "en",
+      "segments" : [
+        {
+          "by" : "script",
+          "end" : 81235967000000,
+          "start" : 81235567000000,
+          "take" : "take-001",
+          "text" : "Hello,"
+        },
+        {
+          "by" : "device",
+          "end" : 81237067000000,
+          "start" : 81236067000000,
+          "take" : "take-001",
+          "text" : "this is Toma."
+        }
+      ]
+    }
+  },
+  "documentVersion" : 6,
+  …
+}
+```
+
+- **Lo que se omite.** `translation` mientras los subtítulos están en el idioma hablado: nunca se escribe como `null`. Un documento sin traducción es el legado, con los mismos bytes que en el documento 5 salvo `documentVersion`, y sus subtítulos salen de las palabras como siempre (`captionLines-1`, que no cambia).
+- **Anclados a la fuente.** Igual que las palabras, los segmentos guardan tiempo de la toma y se ubican en la salida con `TimeMap.outputRange(ofSource:take:)`: los cortes, las pausas acortadas, las velocidades y el recorte que vengan después los mueven solos. Un segmento con menos de la mitad de su tramo en la secuencia no se muestra (la regla de las palabras, `TranscriptTiming`). Si se corta parte de una frase ya traducida, la frase se sigue mostrando entera: para que coincida hay que volver a traducir.
+- **Con una traducción**, los subtítulos (el video, la pista del editor y el `.srt`/`.vtt`) se arman con sus segmentos en lugar de las palabras, con la regla `translatedCaptions-1`, que va al lado de `captionLines-1`.
+
+### La migración del documento 5 al 6
+
+- **La migración 5 → 6 es aditiva y no agrega nada**: una fila más de la tabla de `DocumentMigration` (`isAdditive(from: 5)`), sin lugares (`addedPlaces[5]` está vacío). Solo cambia `documentVersion`, así que el documento migrado dibuja y suena exactamente lo mismo, y los documentos de las doradas no cambian.
+- Lo que el documento 6 deja ausente, `/captions/translation`, no existe en un documento 5: uno hecho a mano con una traducción está dañado, la migración lo rechaza (`invalidDocument` en `/captions/translation`) y se lee como `DecodingError`, nunca como más nuevo.
+- `DocumentMigration.reverted` baja de 6 a 5 (y de ahí a las anteriores) solo sin traducción: un documento con una, aunque no tenga segmentos, no tiene versión 5. Así una Toma del documento 5 rechaza un documento con traducción como más nuevo (`newerVersion`) y nunca dibuja los subtítulos en el idioma hablado creyendo que son los que se pidieron.
+- **Un documento sin traducción se queda en su versión.** `DocumentMigration.oldestVersion(holding:)` es la de antes (5, o una más vieja) mientras el documento no tiene traducción, y 6 con una: un documento nuevo, de una toma que ningún editor abrió, se escribe en esa versión, y un proyecto que solo se abre, se reproduce o se exporta no cambia.
+- **La primera edición migra, como en las versiones de antes.** Agrega en una sola escritura el `migrate` de cada versión que falta y el paso: `{"from":5,"seq":N,"to":6,"type":"migrate"}` y el `do` en un proyecto del documento 5; `4 → 5`, `5 → 6` y el `do` en uno de la fase 3, y así desde la versión en que esté.
+- **Qué no conmuta con 5 → 6.** `touchesAddedFields(_:from: 5)` es verdadero solo para la raíz y `/documentVersion`: la migración no agrega lugares, así que cualquier otro cambio se lleva a través del `migrate` tal cual es, y deshacer la cruza.
+
+### El registro con el documento 6
+
+- **La etiqueta nueva** (`label`) va después de las de las fases 4 y 5: `captions.translation`, para poner, reemplazar y sacar la traducción de los subtítulos.
+- **La traducción** se pone y se saca con un `set` de `/captions/translation` entero, de `null` a la traducción y al revés, como `info`. Un segmento se puede cambiar por su puntero (`/captions/translation/segments/<i>/text`).
+
+### La validación
+
+- **La traducción** (`DocumentRules.problems(in:)`), además de lo que el `decode` rechaza, tiene un problema si:
+  - `language` o `from` están vacíos (`translationLanguageEmpty`, con `language` o `from`);
+  - tiene más de 20 000 segmentos (`translationTooManySegments`);
+  - un segmento es de una toma que la transcripción no tiene, o no hay transcripción (`translationUnknownTake`, con el índice del segmento);
+  - un segmento no termina después de su `start` (`translationEmptySegment`);
+  - el texto de un segmento está vacío o pasa de 2000 caracteres, contados como `String.count` (`translationTextLength`);
+  - en una misma toma, un segmento empieza antes del final de uno anterior de esa toma, porque no van ordenados por `start` o se superponen (`translationOutOfOrder`).
+
+  El editor rechaza un paso que deja uno, y un documento hecho a mano con uno abre de solo lectura, como con los problemas de antes. El esquema describe la forma de la traducción, con `by` como lista cerrada; los límites van en la descripción de cada campo, como los de `info` (ver [Estabilidad](#estabilidad)).

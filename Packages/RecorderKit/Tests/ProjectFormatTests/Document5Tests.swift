@@ -51,9 +51,9 @@ private enum DocumentV5Example {
     // The example of phase 3, as phase 3 wrote it, read in version 5: nothing but `followsFocus` added, at `false`.
     let v4 = try parsed(DocumentV4Example.canonical)
     #expect(v4["documentVersion"] == .integer(4))
-    #expect(EditDocument.currentVersion == 5)
     let document = try EditDocument.decode(Data(DocumentV4Example.canonical.utf8))
-    #expect(document.documentVersion == 5)
+    // Of version 6 since the translated captions (`Document6Tests`): migrated through 5.
+    #expect(document.documentVersion == EditDocument.currentVersion)
     #expect(document.info == nil)
     #expect(document.zoom.auto.followsFocus == false)
     #expect(document == DocumentV4Example.document)
@@ -70,22 +70,24 @@ private enum DocumentV5Example {
 
     // The row of the table: additive, one place, at its frozen value.
     #expect(DocumentMigration.isAdditive(from: 4))
-    #expect(!DocumentMigration.isAdditive(from: 5))
+    // From 5 too, since the translated captions (`Document6Tests`).
+    #expect(DocumentMigration.isAdditive(from: 5))
+    #expect(!DocumentMigration.isAdditive(from: 6))
     #expect(DocumentMigration.addedPlaces[4] == ["/zoom/auto/followsFocus"])
-    #expect(DocumentMigration.addedPlaces.keys.sorted() == [1, 2, 3, 4])
+    #expect(DocumentMigration.addedPlaces.keys.sorted() == [1, 2, 3, 4, 5])
     let migrated = try DocumentMigration.migrate(v4, from: 4)
-    #expect(migrated == (try JSONValue(encoding: document)))
+    #expect(migrated == DocumentMigration.reverted(try JSONValue(encoding: document), to: 5))
     // From 1, 2 and 3, every step up to 5, and back down.
     let v1 = try parsed(DocumentV1Example.canonical)
     let v2 = try parsed(DesignExample.canonical)
     let v3 = try parsed(DocumentV3Example.canonical)
     var fromV1 = v1
     for from in 1...4 { fromV1 = try DocumentMigration.migrate(fromV1, from: from) }
-    #expect(fromV1 == (try JSONValue(encoding: DesignExample.document)))
+    #expect(fromV1 == DocumentMigration.reverted(try JSONValue(encoding: DesignExample.document), to: 5))
     #expect(try EditDocument.decode(json: v1) == DesignExample.document)
     #expect(try EditDocument.decode(json: v2) == DesignExample.document)
     #expect(try EditDocument.decode(json: v3) == DocumentV3Example.document)
-    #expect(DesignExample.document.documentVersion == 5)
+    #expect(DesignExample.document.documentVersion == EditDocument.currentVersion)
     #expect(DocumentMigration.reverted(fromV1, to: 1) == v1)
     #expect(DocumentMigration.reverted(fromV1, to: 2) == v2)
     #expect(DocumentMigration.reverted(try JSONValue(encoding: DocumentV3Example.document), to: 3) == v3)
@@ -128,14 +130,14 @@ private enum DocumentV5Example {
     var withoutZoom = v4
     withoutZoom["zoom"] = nil
     #expect(throws: EditChangeError.invalidDocument("/zoom")) { try DocumentMigration.migrate(withoutZoom, from: 4) }
-    for (document, version) in [(v4, 3), (v4, 5), (migrated, 4), (migrated, 5)] {
+    for (document, version) in [(v4, 3), (v4, 5), (migrated, 4), (migrated, 6)] {
         #expect(throws: EditChangeError.invalidDocument("/documentVersion"), "\(version)") {
             try DocumentMigration.migrate(document, from: version)
         }
     }
 
     // A document that uses what version 5 adds has no version 4, nor any older.
-    let example = try JSONValue(encoding: DocumentV5Example.document)
+    let example = try #require(DocumentMigration.reverted(JSONValue(encoding: DocumentV5Example.document), to: 5))
     #expect(DocumentMigration.oldestVersion(holding: DocumentV5Example.document) == 5)
     var onlyInfo = migrated
     onlyInfo["info"] = .object(["summary": .string(""), "title": .string("Demo")])
@@ -174,8 +176,10 @@ private enum DocumentV5Example {
 // MARK: - The document of version 5
 
 @Test func version5ExampleRoundTrips() throws {
+    // Since the translated captions the document is of version 6 (`Document6Tests`).
     let document = DocumentV5Example.document
-    #expect(document.documentVersion == 5)
+    #expect(document.documentVersion == EditDocument.currentVersion)
+    #expect(DocumentMigration.oldestVersion(holding: document) == 5)
     let text = try pretty(document)
     #expect(try EditDocument.decode(Data(text.utf8)) == document)
     #expect(try EditDocument.decode(ProjectJSON.compactEncoder().encode(document)) == document)
@@ -209,20 +213,21 @@ private enum DocumentV5Example {
     #expect(DefaultStyle.toma.zoomAuto.followsFocus == false)
 }
 
-@Test func aVersionNewerThan5IsRefused() throws {
-    #expect(throws: EditDocumentError.newerVersion(6)) {
-        try EditDocument.decode(Data(#"{"documentVersion":6,"aspect":"4:3"}"#.utf8))
+@Test func aVersion7DocumentWithInfoIsRefused() throws {
+    // Of version 7 since the translated captions, whose document is of version 6.
+    #expect(throws: EditDocumentError.newerVersion(7)) {
+        try EditDocument.decode(Data(#"{"documentVersion":7,"aspect":"4:3"}"#.utf8))
     }
     var newer = try JSONValue(encoding: DocumentV5Example.document)
-    newer["documentVersion"] = .integer(6)
-    #expect(throws: EditDocumentError.newerVersion(6)) { try EditDocument.decode(json: newer) }
-    let line = #"{"app":{"name":"Toma","version":"0.7.0"},"document":"# + (try compact(newer)) + #","seq":1,"type":"create"}"#
-    #expect(throws: EditDocumentError.newerVersion(6)) { try EditLogEntry(jsonLine: line) }
+    newer["documentVersion"] = .integer(7)
+    #expect(throws: EditDocumentError.newerVersion(7)) { try EditDocument.decode(json: newer) }
+    let line = #"{"app":{"name":"Toma","version":"0.8.0"},"document":"# + (try compact(newer)) + #","seq":1,"type":"create"}"#
+    #expect(throws: EditDocumentError.newerVersion(7)) { try EditLogEntry(jsonLine: line) }
     try withTemporaryDirectory { dir in
         let url = dir.appending(path: "edit-log.jsonl")
-        let create = EditLogEntry.create(seq: 1, document: DocumentV5Example.document, app: AppInfo(name: "Toma", version: "0.6.0"))
-        try Data((try create.jsonLine() + "\n" + EditLogEntry.migrate(seq: 2, from: 5, to: 6).jsonLine() + "\n").utf8).write(to: url)
-        #expect(throws: EditDocumentError.newerVersion(6)) { try EditLogReader.read(url) }
+        let create = EditLogEntry.create(seq: 1, document: DocumentV5Example.document, app: AppInfo(name: "Toma", version: "0.7.0"))
+        try Data((try create.jsonLine() + "\n" + EditLogEntry.migrate(seq: 2, from: 6, to: 7).jsonLine() + "\n").utf8).write(to: url)
+        #expect(throws: EditDocumentError.newerVersion(7)) { try EditLogReader.read(url) }
         // A `migrate` to 5 is one this app follows.
         let v4 = EditLogEntry.create(seq: 1, document: DocumentV4Example.document, app: AppInfo(name: "Toma", version: "0.5.0"))
         try Data((try v4.jsonLine(writingDocumentAt: 4) + "\n" + EditLogEntry.migrate(seq: 2, from: 4, to: 5).jsonLine() + "\n").utf8)

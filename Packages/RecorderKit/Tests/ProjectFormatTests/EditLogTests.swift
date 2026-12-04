@@ -56,7 +56,8 @@ private enum SmallDocument {
         camera: CameraPlan(show: true, initial: [:], changes: []),
         audio: AudioPlan(limiter: false, tracks: [:]))
 
-    /// In `documentVersion` 5, with the fields of phases 2 to 5 at their legacy values (no `transcript` nor `info`).
+    /// In `documentVersion` 6, with the fields of phases 2 to 5 and of version 6 at their legacy values (no `transcript`,
+    /// `info` nor `captions.translation`).
     static let json = #"{"annotations":{"items":[]},"aspect":"16:9","audio":{"limiter":false,"normalize":false,"tracks":{}},"#
         + #""camera":{"background":"original","border":{"color":[1,1,1,1],"width":0},"changes":[],"#
         + #""framing":{"center":{"x":0.5,"y":0.5},"mode":"center","zoom":1},"initial":{},"layout":{"kind":"bubble"},"#
@@ -65,7 +66,7 @@ private enum SmallDocument {
         + #""captions":{"show":false,"style":{"highlight":true,"highlightColor":[1,0.8392156862745098,0.0392156862745098,1],"#
         + #""position":"bottom","preset":"bold","size":"medium","uppercase":false}},"#
         + #""cursor":{"clickEffect":"none","clickSound":"none","clickSoundGain":0.5,"hideWhenIdle":false,"idleDelay":2,"#
-        + #""motionBlur":0,"scale":1,"show":true,"smoothing":"off","style":"toma"},"documentVersion":5,"frameRate":60,"#
+        + #""motionBlur":0,"scale":1,"show":true,"smoothing":"off","style":"toma"},"documentVersion":6,"frameRate":60,"#
         + #""keys":{"mode":"off","position":"bottomCenter","size":"medium"},"#
         + #""logSequence":0,"markers":{"items":[]},"#
         + #""music":{"ducking":{"amount":-12,"attack":0.3,"enabled":true,"release":0.8},"items":[]},"#
@@ -257,22 +258,22 @@ private enum SmallDocument {
     try withTemporaryDirectory { dir in
         let url = dir.appending(path: "edit-log.jsonl")
         let line = try EditLogEntry.create(seq: 1, document: DesignExample.document, app: app).jsonLine()
-        let newer = line.replacingOccurrences(of: #""documentVersion":5"#, with: #""documentVersion":6"#)
+        let newer = line.replacingOccurrences(of: #""documentVersion":6"#, with: #""documentVersion":7"#)
         #expect(newer != line)
-        #expect(throws: EditDocumentError.newerVersion(6)) { try EditLogEntry(jsonLine: newer) }
+        #expect(throws: EditDocumentError.newerVersion(7)) { try EditLogEntry(jsonLine: newer) }
         // Thrown, never read as damage, which would be repaired: a newer app wrote it.
         try Data((newer + "\n").utf8).write(to: url)
-        #expect(throws: EditDocumentError.newerVersion(6)) { try EditLogReader.read(url) }
+        #expect(throws: EditDocumentError.newerVersion(7)) { try EditLogReader.read(url) }
 
         // The same for a `migrate` to a newer documentVersion; one to this app's is a line like any other (followed by
         // one: a `migrate` the entries end with is a first edit cut short, left out).
         let padding = try doLine(2, group: 2, try set("/style/padding", 0.08, 0.1)).jsonLine()
         let undo = try EditLogEntry.undo(seq: 4, group: 2).jsonLine()
-        for (to, refused) in [(6, true), (5, false)] {
+        for (to, refused) in [(7, true), (6, false)] {
             let migrate = try EditLogEntry.migrate(seq: 3, from: to - 1, to: to).jsonLine()
             try Data([line, padding, migrate, undo].map { $0 + "\n" }.joined().utf8).write(to: url)
             if refused {
-                #expect(throws: EditDocumentError.newerVersion(6)) { try EditLogReader.read(url) }
+                #expect(throws: EditDocumentError.newerVersion(7)) { try EditLogReader.read(url) }
             } else {
                 #expect(try EditLogReader.read(url).entries.count == 4)
             }

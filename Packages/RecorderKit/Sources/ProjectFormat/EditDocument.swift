@@ -12,14 +12,15 @@ import Foundation
 public struct EditDocument: Codable, Equatable, Sendable {
     /// The version of the document this app writes; it reads an older one migrated (`DocumentMigration`) and refuses a
     /// newer one (`decode(_:)`).
-    public static let currentVersion = 5
+    public static let currentVersion = 6
 
     /// The version of the document within format version 3: 1 in milestone 1b; 2 from 1c, with the camera's layouts
     /// and look (1c design §13.1); 3 from phase 2, with the transcription, the captions, the privacy blocks, the keys on
     /// screen and the new fields of the stage, the camera and the sound (phase 2 design §8); 4 from phase 3, with the
     /// annotations, the music, the markers, the clips with content, the cuts of the sound, the calm zooms and the volume
     /// of a stretch (phase 3 design §10); 5 from phases 4 and 5, with the project's title and summary and the automatic
-    /// zoom that follows the keyboard's focus (fases 4 y 5 design §4.1). A decoded document is always of `currentVersion`.
+    /// zoom that follows the keyboard's focus (fases 4 y 5 design §4.1); 6 with the captions in another language than the
+    /// one spoken (`captions.translation`, subtítulos traducidos design). A decoded document is always of `currentVersion`.
     public var documentVersion: Int
     /// The `seq` of the last line of the edit log this document already includes.
     public var logSequence: Int

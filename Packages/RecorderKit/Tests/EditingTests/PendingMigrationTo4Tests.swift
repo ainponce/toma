@@ -523,9 +523,9 @@ private enum To4 {
         #expect(!To4.hasVersion4(String(decoding: try Data(contentsOf: To4.snapshot(url)), as: UTF8.self)))
         let session = try await To4.open(url, To4.context(caches: caches))
         #expect(session.perform(To4.markers(session.document)) == .applied)
-        #expect(await session.flushed() == 5)
+        #expect(await session.flushed() == 6)
         let entries = try To4.read(url).entries
-        #expect(Array(entries[1...3]) == To4.migrates(from: 2, seq: 2))
+        #expect(Array(entries[1...4]) == To4.migrates(from: 2, seq: 2))
         await session.close()
         #expect(try To4.snapshotVersion(url) == EditDocument.currentVersion)
         #expect(try To4.read(url).createVersion == 2)
@@ -871,7 +871,7 @@ private enum WholeObjects {
         // A redo and its undo, which the compaction drops.
         #expect(session.redo() == .applied)
         #expect(session.undo() == .applied)
-        #expect(await session.flushed() == 11)
+        #expect(await session.flushed() == 12)
         await session.close()
         #expect(To4.state(try To4.replay(url).document) == To4.state(document))
 
@@ -881,7 +881,7 @@ private enum WholeObjects {
         #expect(again.notices.isEmpty)
         let read = try To4.read(url)
         #expect(read.createVersion == 3)
-        #expect(read.entries.count < 10)
+        #expect(read.entries.count < 11)
         if read.entries.count > 1, case .migrate(_, 3, 4) = read.entries[1] {} else { Issue.record("the migrate after the create: \(read.entries)") }
         #expect(To4.state(again.document) == To4.state(document))
         #expect(again.redoLabel == .split)
@@ -914,8 +914,9 @@ private enum WholeObjects {
         #expect(label.rawValue == raw)
         #expect(EditLabel(rawValue: raw) == label)
     }
-    // And after them, the 2 of phases 4 and 5 (`InfoCommandsTests`) and `marker.chapters` (5b).
-    #expect(EditLabel.allCases.count == 33 + 25 + 25 + 2 + 1)
+    // And after them, the 2 of phases 4 and 5 (`InfoCommandsTests`), `marker.chapters` (5b) and `captions.translation`
+    // (document 6).
+    #expect(EditLabel.allCases.count == 33 + 25 + 25 + 2 + 1 + 1)
     #expect(Array(EditLabel.allCases[(33 + 25)..<(33 + 25 + 25)]) == labels.map(\.0))
     // The labels of before, the same.
     #expect(EditLabel.allCases.first == .split)

@@ -102,6 +102,86 @@ import ProjectFormat
         #expect(document == DocumentV4Example.document)
     }
 
+    /// The rules of the captions' translation of version 6 (subtítulos traducidos design): each one found in
+    /// `DocumentV6Example` changed to break it, which keeps them all.
+    @Test func translationProblemsAreFound() throws {
+        let example = DocumentV6Example.document
+        #expect(DocumentRules.problems(in: example) == [])
+        let (first, second) = (DocumentV6Example.translation.segments[0], DocumentV6Example.translation.segments[1])
+        func translated(_ change: (inout CaptionTranslation) -> Void) -> EditDocument {
+            var document = example
+            var translation = DocumentV6Example.translation
+            change(&translation)
+            document.captions.translation = translation
+            return document
+        }
+        // A second take in the transcript, whose segments, in order, start before those of the first take before them.
+        var twoTakes = translated { translation in
+            translation.segments.insert(
+                TranslatedSegment(take: "take-002", start: first.start, end: first.end, text: "Before.", by: .script), at: 1)
+            translation.segments.append(
+                TranslatedSegment(take: "take-002", start: second.end, end: second.end.adding(seconds: 1), text: "Then.", by: .device))
+        }
+        twoTakes.transcript?.takes.append(TranscriptTake(take: "take-002", track: "mic", words: []))
+        let many = (0...CaptionTranslation.segmentLimit).map { k in
+            TranslatedSegment(
+                take: "take-001", start: first.start.adding(seconds: Double(k) * 0.001),
+                end: first.start.adding(seconds: Double(k) * 0.001 + 0.0005), text: "a", by: .device)
+        }
+        var noTranscript = example
+        noTranscript.transcript = nil
+
+        let cases: [(name: String, document: EditDocument, problems: [DocumentProblem])] = [
+            ("no language", translated { $0.language = "" }, [.translationLanguageEmpty(field: "language")]),
+            ("no language it is from", translated { $0.from = "" }, [.translationLanguageEmpty(field: "from")]),
+            ("neither", translated { $0.language = ""; $0.from = "" },
+             [.translationLanguageEmpty(field: "language"), .translationLanguageEmpty(field: "from")]),
+            ("a take the transcript does not have", translated { $0.segments[1].take = "take-002" }, [.translationUnknownTake(segment: 1)]),
+            ("no transcript", noTranscript, [.translationUnknownTake(segment: 0), .translationUnknownTake(segment: 1)]),
+            ("no length", translated { $0.segments[0].end = $0.segments[0].start }, [.translationEmptySegment(segment: 0)]),
+            ("backwards", translated { ($0.segments[1].start, $0.segments[1].end) = ($0.segments[1].end, $0.segments[1].start) },
+             [.translationEmptySegment(segment: 1)]),
+            ("no text", translated { $0.segments[0].text = "" }, [.translationTextLength(segment: 0)]),
+            ("a text too long", translated { $0.segments[1].text = String(repeating: "a", count: TranslatedSegment.textLimit + 1) },
+             [.translationTextLength(segment: 1)]),
+            // In characters: an emoji of several scalars is one.
+            ("a text at the limit", translated { $0.segments[1].text = String(repeating: "👩🏽‍💻", count: TranslatedSegment.textLimit) }, []),
+            ("out of order", translated { $0.segments.swapAt(0, 1) }, [.translationOutOfOrder(segment: 1)]),
+            ("overlapping", translated { $0.segments[1].start = first.end.adding(seconds: -0.1) }, [.translationOutOfOrder(segment: 1)]),
+            ("one after the other", translated { $0.segments[1].start = first.end }, []),
+            ("inside the one before", translated { $0.segments.insert(TranslatedSegment(
+                take: "take-001", start: first.start.adding(seconds: 0.1), end: first.start.adding(seconds: 0.2), text: "x", by: .device), at: 1)
+            }, [.translationOutOfOrder(segment: 1)]),
+            ("two takes, each in order", twoTakes, []),
+            ("no segment", translated { $0.segments = [] }, []),
+            ("at the most segments", translated { $0.segments = Array(many.dropLast()) }, []),
+            ("too many segments", translated { $0.segments = many }, [.translationTooManySegments]),
+            ("every one at once", translated { translation in
+                translation.language = ""
+                translation.segments[0] = TranslatedSegment(take: "take-009", start: second.end, end: second.start, text: "", by: .script)
+                translation.segments.append(second)
+            }, [
+                .translationLanguageEmpty(field: "language"), .translationUnknownTake(segment: 0), .translationEmptySegment(segment: 0),
+                .translationTextLength(segment: 0), .translationOutOfOrder(segment: 2),
+            ]),
+        ]
+        for (name, document, problems) in cases {
+            #expect(DocumentRules.problems(in: document) == problems, "\(name)")
+        }
+        // Without a translation, none of them, whatever the transcript.
+        #expect(DocumentRules.problems(in: DocumentV4Example.document) == [])
+        var bare = DocumentV4Example.document
+        bare.transcript = nil
+        #expect(DocumentRules.problems(in: bare) == [])
+        // After the problems of before: a translation's are the last.
+        var both = translated { $0.from = "" }
+        both.info = ProjectInfo(title: String(repeating: "a", count: ProjectInfo.titleLimit + 1), summary: "")
+        #expect(DocumentRules.problems(in: both) == [.infoTooLong(field: "title"), .translationLanguageEmpty(field: "from")])
+        // They still decode: rules beyond the decoding, as the others.
+        let broken = translated { $0.segments.swapAt(0, 1) }
+        #expect(try EditDocument.decode(ProjectJSON.encoder().encode(broken)) == broken)
+    }
+
     @Test func assetPathsAndMusicSources() {
         let hash = "9a8b7c6d5e4f30211203f4e5d6c7b8a9"
         // Each kind its own names, in `assets/` alone.

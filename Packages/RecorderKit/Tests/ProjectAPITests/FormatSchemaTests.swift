@@ -135,7 +135,7 @@ import Testing
 /// A schema stricter or looser than Toma's reader is what `ReaderAgreement` finds: a closed list left open, a field
 /// required that Toma leaves out, an integer that takes a fraction.
 @Test func readerAgreementFindsASchemaThatIsNotTheReaders() throws {
-    let written = try FormatDocs.json(Data(contentsOf: FormatExamples.folder(5).appending(path: "edit.json")))
+    let written = try FormatDocs.json(Data(contentsOf: FormatExamples.folder(EditDocument.currentVersion).appending(path: "edit.json")))
     guard case var .object(root) = try FormatDocs.schema("edit-document"), case var .object(properties)? = root["properties"],
         case var .array(required)? = root["required"]
     else { throw TestSupportError.missing("the document's schema") }
@@ -150,6 +150,51 @@ import Testing
     #expect(found.contains("/aspect another string: Toma refuses it, the schema accepts it"))
     #expect(found.contains("/logSequence a fraction: Toma refuses it, the schema accepts it"))
     #expect(found.contains("/info missing: Toma reads it, the schema refuses it"))
+}
+
+/// The captions' translation of version 6, in the example of version 6: the schema describes it and agrees with Toma's
+/// reader on each of its places (a `by` of a closed list, every field required, source times), and takes a document
+/// only of version 6, as the reader reads only that one as it is.
+@Test func translationSchemaIsTheReaders() throws {
+    let written = try FormatDocs.json(Data(contentsOf: FormatExamples.folder(6).appending(path: "edit.json")))
+    var agreement = try ReaderAgreement.document()
+    #expect(agreement.disagreements(in: written) == [])
+    #expect(agreement.validator.undescribedKeys(in: written) == [])
+    for tried in [
+        "/captions/translation missing", "/captions/translation/from another string", "/captions/translation/language missing",
+        "/captions/translation/segments shorter", "/captions/translation/segments/*/by another string",
+        "/captions/translation/segments/*/end a fraction", "/captions/translation/segments/*/start negative",
+        "/captions/translation/segments/*/take missing", "/captions/translation/segments/*/text missing",
+    ] {
+        #expect(agreement.tried.contains(tried), "\(tried)")
+    }
+    // Each `by` of the list, and nothing else.
+    func replacing(_ value: JSONValue, at path: ArraySlice<String>, with new: JSONValue) -> JSONValue {
+        guard let key = path.first else { return new }
+        switch value {
+        case var .object(members):
+            members[key] = members[key].map { replacing($0, at: path.dropFirst(), with: new) }
+            return .object(members)
+        case var .array(elements):
+            guard let index = Int(key), elements.indices.contains(index) else { return value }
+            elements[index] = replacing(elements[index], at: path.dropFirst(), with: new)
+            return .array(elements)
+        default:
+            return value
+        }
+    }
+    let by = ["captions", "translation", "segments", "0", "by"][...]
+    for source in TranslationSource.allCases {
+        let document = replacing(written, at: by, with: .string(source.rawValue))
+        #expect(agreement.validator.problems(in: document) == [] && agreement.reads(document), "\(source)")
+    }
+    let unknown = replacing(written, at: by, with: .string("human"))
+    #expect(!agreement.validator.problems(in: unknown).isEmpty && !agreement.reads(unknown))
+    // A document of version 5 with a translation, or of version 7: refused by both.
+    for version in [5, 7] {
+        let other = replacing(written, at: ["documentVersion"], with: .integer(Int64(version)))
+        #expect(!agreement.validator.problems(in: other).isEmpty && !agreement.reads(other), "\(version)")
+    }
 }
 
 /// Each example of `CommandSchema` but `transcribe` (no engine in the tests) and `applyStyle` (the style of a library),
