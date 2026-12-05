@@ -233,6 +233,23 @@ import Transcription
         }
     }
 
+    /// The transcript made again in another language while the Mac translates: what was translated is not put (it would
+    /// carry a `from` that is no longer the transcript's), as the editor does.
+    @Test func translateThroughTheAppRefusesWhenTheTranscriptChangedLanguage() async throws {
+        try await withTemporaryDirectory { dir in
+            let environment = APIFixtures.environment(in: dir)
+            let url = try await APIFixtures.transcribed(in: dir, environment: environment)
+            let session = try await EditSession.open(url, take: nil, context: environment.editContext)
+            let translator = ChangingLanguageTranslator(session: session)
+            let editor = ControlEditor(
+                session: session, stylesFolder: environment.stylesFolder, makeID: environment.makeID, translator: translator)
+            let response = await ControlHandling.apply([.translateCaptions(language: "en", script: nil)], editor: editor)
+            #expect(response.handled && response.failedIndex == 0 && response.error?.code == .refused)
+            #expect(session.document.transcript?.language == "es-AR" && session.document.captions.translation == nil)
+            await session.close()
+        }
+    }
+
     /// The agent takes' ops are the app's, not an editor's: an editor refuses them and changes nothing.
     @Test func anEditorRefusesTheAgentOps() async throws {
         try await withTemporaryDirectory { dir in
@@ -534,5 +551,22 @@ final class SlowWrites: Sendable {
             defer { app.server.stop() }
             try await body(dir, environment, app)
         }
+    }
+}
+
+/// A translator that, while it translates, has the session's transcript made again in another language.
+private final class ChangingLanguageTranslator: CaptionTranslator, @unchecked Sendable {
+    private let session: EditSession
+    init(session: EditSession) { self.session = session }
+
+    func status(from: String, to: String) async -> TranslationPairStatus { .installed }
+
+    func translate(_ texts: [String], from: String, to: String) async throws -> [String] {
+        await MainActor.run {
+            var transcript = session.document.transcript
+            transcript?.language = "es-AR"
+            if let transcript, let step = TranscriptCommands.create(session.document, transcript) { _ = session.perform(step) }
+        }
+        return texts.map { "[en] " + $0 }
     }
 }

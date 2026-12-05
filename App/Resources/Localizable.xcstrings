@@ -13537,6 +13537,17 @@
         }
       }
     },
+    "Translating captions needs macOS 26." : {
+      "comment" : "The Captions tab: the note under Translate To before macOS 26, which has no translation on this Mac",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traducir los subtítulos necesita macOS 26."
+          }
+        }
+      }
+    },
     "Transparent background, to edit in Final Cut or another editor. The largest files." : {
       "comment" : "The export sheet: when to pick ProRes 4444",
       "localizations" : {

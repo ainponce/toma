@@ -244,6 +244,14 @@ final class EditorModel {
     @ObservationIgnored var autoZoomTask: Task<Void, Never>?
     /// "Follow the Cursor" of the screen track being planned off the main thread.
     @ObservationIgnored var followCursorTask: Task<Void, Never>?
+    /// The languages this Mac translates the captions to, by the transcript's language: found once for each (the Translate
+    /// To row reads them; they are not looked up again every time the Style tab opens).
+    var translationTargets: [String: [String]] = [:]
+    /// The translation of the captions being worked out (Translate To), held here so folding the Style tab does not
+    /// cancel it; `isTranslatingCaptions` is the spinner, `captionTranslationFailure` why the last one failed.
+    @ObservationIgnored var captionTranslationTask: Task<Void, Never>?
+    var isTranslatingCaptions = false
+    var captionTranslationFailure: String?
     /// The source instants of the `marker` events of every take of the package, by take id
     /// (`MarkerList.recordedInstants(in:)`), found once when the project opens, off the main thread: the ruler, the
     /// Markers menu, ↑ and ↓ and a drag's snapping read them (`MarkerList.visible`), never the events.
@@ -1740,6 +1748,7 @@ final class EditorModel {
         openTask?.cancel()
         editAgainTask?.cancel()
         followCursorTask?.cancel()
+        captionTranslationTask?.cancel()
         // An export sheet still over the window ends: its GIF preview and estimate stop, and the project it holds goes.
         endExportSheet()
         let export = exportTask
