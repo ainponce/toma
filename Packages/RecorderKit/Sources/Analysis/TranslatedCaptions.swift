@@ -8,9 +8,11 @@ import ProjectFormat
 /// Frozen: a change of rule is a new id.
 ///
 /// - A segment is shown over the output range of its source (`TimeMap.outputRange(ofSource:take:)`, the cuts inside it
-///   closed), unless less than half of its source stays in the sequence (`TranscriptTiming.isCut`, the words' rule). One
-///   that cannot be placed (its take not in the transcript or not in the sequence, its range empty or inverted, its text
-///   blank: a document edited by hand) is left out, never trapped on.
+///   closed), unless less than half of what is said in it stays in the sequence: fewer than half of the words of its take
+///   whose middle is in its range (not blank) are kept (`TranscriptTiming.isCut`, the words' rule), so the silences cut
+///   inside it (shortened pauses, a cut around a long wait) never hide it. A segment with no word in it is hidden when less
+///   than half of its range stays. One that cannot be placed (its take not in the transcript or not in the sequence, its
+///   range empty or inverted, its text blank: a document edited by hand) is left out, never trapped on.
 /// - Its text, in capitals in the captions' language when the style asks, is cut into captions of `captionLines-1`'s
 ///   capacity with balanced lines (`CaptionLines.capacity(outputSize:)`): a caption ends after a sentence end (`.`, `?`, `!`
 ///   or `…`, or the full-width `。`, `？` or `！`, closing quotes and brackets after it ignored) and where the next word no
@@ -39,15 +41,19 @@ public enum TranslatedCaptions {
         for (index, take) in transcript.takes.enumerated() where takeIndices[take.take] == nil { takeIndices[take.take] = index }
         var clipsByTake: [String: [Clip]] = [:]
         for clip in document.sequence { clipsByTake[clip.take, default: []].append(clip) }
+        let kept = TranscriptTiming.keptWords(of: document, timeMap: timeMap)
+        let said = Said(transcript, kept: kept)
 
         var drafts: [Draft] = []
         for (order, segment) in translation.segments.enumerated() {
             // Checked before the range is made: an inverted one would trap.
             guard segment.start < segment.end, let take = takeIndices[segment.take], let clips = clipsByTake[segment.take]
             else { continue }
+            // Less than half of what is said in it kept hides it; without a word in it, less than half of its range.
+            let words = said.words(in: segment.start.nanoseconds..<segment.end.nanoseconds, take: segment.take)
             let span = TranscriptWord(start: segment.start, end: segment.end, text: "")
-            guard !TranscriptTiming.isCut(span, take: segment.take, in: clips),
-                let output = timeMap.outputRange(ofSource: segment.start..<segment.end, take: segment.take)
+            let hidden = words.said > 0 ? words.kept * 2 < words.said : TranscriptTiming.isCut(span, take: segment.take, in: clips)
+            guard !hidden, let output = timeMap.outputRange(ofSource: segment.start..<segment.end, take: segment.take)
             else { continue }
             let text = uppercase ? segment.text.uppercased(with: locale) : segment.text
             let groups = Self.groups(of: Self.units(of: text, capacity: capacity), capacity: capacity)
@@ -70,7 +76,7 @@ public enum TranslatedCaptions {
         // In output order; segments overlapping (out of the rules) give way to the one that starts later.
         drafts.sort { ($0.start, $0.order, $0.index) < ($1.start, $1.order, $1.index) }
 
-        let heard = Heard(TranscriptTiming.keptWords(of: document, timeMap: timeMap), takes: transcript.takes.count)
+        let heard = Heard(kept, takes: transcript.takes.count)
         var captions: [Caption] = []
         for (index, draft) in drafts.enumerated() {
             let nextStart = index + 1 < drafts.count ? drafts[index + 1].start : Int64.max
@@ -221,6 +227,45 @@ public enum TranslatedCaptions {
         var index: Int
         var take: Int
         var units: [Unit]
+    }
+
+    /// The words said in each take, by the middle of their source: for a segment, how many of those in its range are kept.
+    private struct Said {
+        /// By take ID (all the transcript's takes of that ID), the words that are not blank sorted by their middle, and
+        /// whether each is kept.
+        var byTake: [String: [(middle: UInt64, kept: Bool)]] = [:]
+
+        /// The words of `transcript`, those in `kept` (`TranscriptTiming.keptWords(of:timeMap:)`) kept.
+        init(_ transcript: Transcript, kept: [KeptWord]) {
+            var isKept = transcript.takes.map { [Bool](repeating: false, count: $0.words.count) }
+            // `kept` is of `transcript`'s words: its places are in it.
+            for word in kept { isKept[word.ref.take][word.ref.word] = true }
+            for (takeIndex, take) in transcript.takes.enumerated() {
+                for (wordIndex, word) in take.words.enumerated()
+                where !word.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let (start, end) = (word.start.nanoseconds, max(word.end.nanoseconds, word.start.nanoseconds))
+                    byTake[take.take, default: []].append((start + (end - start) / 2, isKept[takeIndex][wordIndex]))
+                }
+            }
+            for take in byTake.keys { byTake[take]?.sort { $0.middle < $1.middle } }
+        }
+
+        /// How many words of `take` have their middle in `range` (nanoseconds of its source), and how many of them are kept.
+        func words(in range: Range<UInt64>, take: String) -> (said: Int, kept: Int) {
+            guard let words = byTake[take] else { return (0, 0) }
+            var (low, high) = (0, words.count)
+            while low < high {
+                let middle = low + (high - low) / 2
+                if words[middle].middle < range.lowerBound { low = middle + 1 } else { high = middle }
+            }
+            var (said, kept) = (0, 0)
+            for word in words[low...] {
+                guard word.middle < range.upperBound else { break }
+                said += 1
+                if word.kept { kept += 1 }
+            }
+            return (said, kept)
+        }
     }
 
     /// The words of the transcript kept, by the output time they start at: those of each take, and all of them.

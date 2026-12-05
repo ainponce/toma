@@ -109,19 +109,50 @@ private func weight(_ caption: Caption) -> Int { caption.text.filter { !$0.isWhi
         #expect(english.map(\.text) == ["ISTANBUL AND IZMIR"])
     }
 
-    @Test func aCutInsideASegmentIsClosedAndOneOfMoreThanHalfHidesIt() {
-        // [2, 3) s cut from a segment over [1, 5) s: 3 of its 4 s kept, the cut closed.
+    @Test func aCutInsideASegmentIsClosedAndOneOfMoreThanHalfOfItsWordsHidesIt() {
+        // The segment over [1, 5) s holds the words whose middle is in it: palabra3 to palabra12, 10 words.
+        // [2, 3) s cut: palabra5 to palabra7 with it, 7 of the 10 words kept, the cut closed.
         let inside = translated([F.segment("Hello.", from: 1, to: 5)], sequence: [F.clip(1, from: 0, to: 2), F.clip(2, from: 3, to: 30)])
         #expect(F.captions(inside).map(\.output) == [ns(1)..<ns(4.3)])
-        // Half of it kept: still shown, from what is kept.
+        // Half of its words kept (palabra8 to palabra12): still shown, from what is kept.
         let half = translated([F.segment("Hello.", from: 1, to: 5)], sequence: [F.clip(1, from: 0, to: 1), F.clip(2, from: 3, to: 30)])
         #expect(F.captions(half).map(\.output) == [ns(1)..<ns(3.3)])
-        // Less than half: gone.
-        let most = translated([F.segment("Hello.", from: 1, to: 5)], sequence: [F.clip(1, from: 0, to: 1), F.clip(2, from: 3.2, to: 30)])
+        // Less than half (palabra8 is cut too, two thirds of it before 3.4 s): gone.
+        let most = translated([F.segment("Hello.", from: 1, to: 5)], sequence: [F.clip(1, from: 0, to: 1), F.clip(2, from: 3.4, to: 30)])
         #expect(F.captions(most).isEmpty)
         // A cut before it moves it.
         let before = translated([F.segment("Hello.", from: 5, to: 6)], sequence: [F.clip(1, from: 0, to: 1), F.clip(2, from: 4, to: 30)])
         #expect(F.captions(before).map(\.output) == [ns(2)..<ns(3.3)])
+    }
+
+    @Test func whatIsSaidInASegmentDecidesNotItsSilences() {
+        // A paragraph said in three sentences with two pauses of 4 s, one segment from its first word to its last.
+        let words =
+            F.words(["Abrimos", "el", "panel."]) + F.words(["Filtramos", "por", "mes."], from: 5.1) + F.words(["Y", "listo."], from: 10.2)
+        let segment = F.segment("We open the panel and filter by month.", from: 0, to: 10.9)
+        // The pauses shortened to 0.4 s: every word kept, but only 3.7 of the 10.9 s of the segment.
+        let shortened = F.translated(
+            F.document(sequence: [F.clip(1, from: 0, to: 1.3), F.clip(2, from: 4.9, to: 6.4), F.clip(3, from: 10, to: 30)], words: words),
+            [segment])
+        #expect(F.captions(shortened).map(\.output) == [0..<ns(4)])
+        // The pauses kept and its words cut: 1 of its 3 words kept, though 3.5 of its 4.3 s are.
+        let said = [F.word("uno", at: 1), F.word("dos", at: 1.4), F.word("tres", at: 5)]
+        let cut = F.translated(
+            F.document(sequence: [F.clip(1, from: 0, to: 0.9), F.clip(2, from: 1.8, to: 30)], words: said),
+            [F.segment("One two three.", from: 1, to: 5.3)])
+        #expect(F.captions(cut).isEmpty)
+        // A blank word is not said: with "dos" blank, 1 of 2 is kept, half, and it is shown.
+        var blank = cut
+        blank.transcript?.takes[0].words[1].text = " "
+        #expect(F.captions(blank).map(\.text) == ["One two three."])
+    }
+
+    @Test func aSegmentWithoutWordsIsHiddenByItsSpan() {
+        // Over [12, 16) s, after the last word: half of its span kept is shown, less is not.
+        let half = translated([F.segment("Music.", from: 12, to: 16)], sequence: [F.clip(1, from: 0, to: 13), F.clip(2, from: 15, to: 30)])
+        #expect(F.captions(half).map(\.output) == [ns(12)..<ns(14.3)])
+        let most = translated([F.segment("Music.", from: 12, to: 16)], sequence: [F.clip(1, from: 0, to: 13), F.clip(2, from: 15.2, to: 30)])
+        #expect(F.captions(most).isEmpty)
     }
 
     @Test func eachWordPointsToTheWordSaidAtItsStart() {
