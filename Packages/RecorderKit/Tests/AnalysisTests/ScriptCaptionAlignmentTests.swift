@@ -98,6 +98,86 @@ private func segment(_ text: String, _ words: [TranscriptWord], _ range: ClosedR
         #expect(try aligned([ScriptCaption(said: "¿…?", caption: "?")], heard: four).unheard == [0])
     }
 
+    @Test func aShortParagraphIsNotFoundByOneCommonWord() throws {
+        // "Y listo." skipped and "Y ahora vamos." said instead: one word of two is 50 %, but a paragraph of two words or
+        // more needs two of them.
+        let paragraphs = [
+            ScriptCaption(said: "Este es el panel de ventas.", caption: "This is the sales panel."),
+            ScriptCaption(said: "Y listo.", caption: "And that's it."),
+            ScriptCaption(said: "Ahora el detalle del cliente.", caption: "Now the customer's detail."),
+        ]
+        let words = F.words(["Este", "es", "el", "panel", "de", "ventas.", "Y", "ahora", "vamos.", "Ahora", "el", "detalle", "del", "cliente."])
+        let alignment = try aligned(paragraphs, heard: words)
+        #expect(alignment.unheard == [1])
+        #expect(alignment.segments == [segment("This is the sales panel.", words, 0...5), segment("Now the customer's detail.", words, 9...13)])
+        #expect(alignment.leftovers.map(\.text) == ["Y ahora vamos."])
+        // Both words said, it is found; a paragraph of one word is found by it.
+        let both = F.words(["Y", "listo."])
+        #expect(try aligned([paragraphs[1]], heard: both).segments == [segment("And that's it.", both, 0...1)])
+        let one = F.words(["Listo."])
+        #expect(try aligned([ScriptCaption(said: "Listo.", caption: "Done.")], heard: one).segments == [segment("Done.", one, 0...0)])
+    }
+
+    @Test func aFalseStartIsPartOfItsParagraph() throws {
+        let paragraphs = [
+            ScriptCaption(said: "Este es el panel de ventas.", caption: "This is the sales panel."),
+            ScriptCaption(said: "Con este filtro vemos solo el último mes.", caption: "With this filter we only see last month."),
+        ]
+        let opening = ["Este", "es", "el", "panel", "de", "ventas."]
+        let words = F.words(opening + ["Con", "este", "filtro…", "con", "este", "filtro", "vemos", "solo", "el", "último", "mes."])
+        let alignment = try aligned(paragraphs, heard: words)
+        // "Con este filtro…" is said again: it is not translated on this Mac, and the caption is over it.
+        #expect(alignment.leftovers.isEmpty && alignment.unheard.isEmpty)
+        #expect(
+            alignment.segments == [
+                segment("This is the sales panel.", words, 0...5), segment("With this filter we only see last month.", words, 6...16),
+            ])
+    }
+
+    @Test func aSentenceReadTwiceIsCaptionedOnce() throws {
+        let said = "Con este filtro vemos solo el último mes. Y acá, los pedidos."
+        let reading = ["Con", "este", "filtro", "vemos", "solo", "el", "último", "mes."]
+        let words = F.words(reading + reading + ["Y", "acá,", "los", "pedidos."])
+        // One caption for the paragraph: over both readings, nothing left over.
+        let one = try aligned([ScriptCaption(said: said, caption: "With this filter we only see last month, and here the orders.")], heard: words)
+        #expect(one.segments == [segment("With this filter we only see last month, and here the orders.", words, 0...19)])
+        #expect(one.leftovers.isEmpty)
+        // A caption for each sentence: the first over both readings.
+        let two = try aligned([ScriptCaption(said: said, caption: "With this filter we only see last month. And here, the orders.")], heard: words)
+        #expect(two.segments == [segment("With this filter we only see last month.", words, 0...15), segment("And here, the orders.", words, 16...19)])
+        #expect(two.leftovers.isEmpty)
+        // The last sentence read twice: the second reading goes with it too.
+        let last = F.words(reading + ["Y", "acá,", "los", "pedidos.", "Y", "acá,", "los", "pedidos."])
+        let again = try aligned([ScriptCaption(said: said, caption: "With this filter we only see last month. And here, the orders.")], heard: last)
+        #expect(again.segments == [segment("With this filter we only see last month.", last, 0...7), segment("And here, the orders.", last, 8...15)])
+        #expect(again.leftovers.isEmpty)
+    }
+
+    @Test func anImprovisationThatRepeatsAParagraphsEndIsLeftOverWhole() throws {
+        let paragraphs = [
+            ScriptCaption(said: "Y acá vemos los pedidos.", caption: "And here we see the orders."),
+            ScriptCaption(said: "Ahora el detalle del cliente.", caption: "Now the customer's detail."),
+        ]
+        let adLib = ["Fíjense", "que", "los", "pedidos", "de", "hoy", "tardan", "bastante", "en", "cargar."]
+        let words = F.words(["Y", "acá", "vemos", "los", "pedidos."] + adLib + ["Ahora", "el", "detalle", "del", "cliente."])
+        let alignment = try aligned(paragraphs, heard: words)
+        #expect(alignment.segments == [segment("And here we see the orders.", words, 0...4), segment("Now the customer's detail.", words, 15...19)])
+        #expect(
+            alignment.leftovers == [
+                TranslationUnit(take: F.takeID, source: words[5].start..<words[14].end, text: adLib.joined(separator: " "), words: 10)
+            ])
+        // The paragraph's last word said only in what is improvised after it: that word is not the paragraph's either.
+        let cutShort = F.words(["Y", "acá", "vemos", "los…", "Fíjense", "bien", "que", "todos", "los", "pedidos", "de", "hoy", "tardan."])
+        let alone = try aligned([paragraphs[0]], heard: cutShort)
+        #expect(alone.segments == [segment("And here we see the orders.", cutShort, 0...3)])
+        #expect(alone.leftovers.map(\.text) == ["Fíjense bien que todos los pedidos de hoy tardan."])
+        // Nor a first word said long before the rest.
+        let early = F.words(["Hoy", "les", "quiero", "mostrar", "algo", "muy", "lindo.", "Vemos", "el", "panel", "de", "ventas."])
+        let late = try aligned([ScriptCaption(said: "Hoy vemos el panel de ventas.", caption: "Today we see the sales panel.")], heard: early)
+        #expect(late.segments == [segment("Today we see the sales panel.", early, 7...11)])
+        #expect(late.leftovers.map(\.text) == ["Hoy les quiero mostrar algo muy lindo."])
+    }
+
     @Test func sentencesGoTheirOwnWayOnlyWhenTheCountsMatch() throws {
         let words = F.words(first)
         // One sentence in the caption for two said: the paragraph is one segment.

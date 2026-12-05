@@ -26,16 +26,24 @@ public enum ScriptAlignmentError: Error, Equatable {
 ///   a longest common subsequence, global and monotonic, in which two words match when `TeleprompterAlignment.similarity`
 ///   is at least its `minimumSimilarity` (0.75): a paragraph skipped or something improvised moves nothing else. More
 ///   than `cellLimit` pairs of words is `ScriptAlignmentError.tooLong`.
-/// - A paragraph is found when 40 % of its words or more match; its stretch is the words heard from its first match to
-///   its last. One not found is in `unheard`, and gives no segment.
+/// - A paragraph's matches after its first are moved to the earliest words heard that match them, in order (`compact`),
+///   and a group of one or two of them apart from the rest by more than four words heard without a match, at either of its
+///   ends, is dropped (`trimEdges`): its last words said again in what is improvised after it are not its end.
+/// - A paragraph is found when 40 % of its words or more match, and two at least when it has two or more (one common short
+///   word never finds it); its stretch is the words heard from its first match to its last. One not found is in
+///   `unheard`, and gives no segment.
 /// - When `said` and `caption` have as many sentences (more than one), each sentence of the caption is over the stretch of
 ///   its own (a sentence with no match goes with the one before it heard, or the first one after); otherwise the paragraph
 ///   is one segment. A sentence ends where `ScriptWords` ends one (a line break, or `.`, `?`, `!` or `…` and a space), and
 ///   in a caption also after `。`, `？` or `！`. A blank caption gives no segment, on purpose.
-/// - A stretch over more than one take is a segment in each, their text shared by the words heard in each, cut between
-///   words (between characters, for a script written without spaces with fewer words than parts).
-/// - What is heard outside every paragraph found is grouped into sentences as `TranslationUnits` groups it; those of
-///   `leftoverWords` words or more are the `leftovers`, for the Mac to translate. Shorter ones, fillers mostly, are dropped.
+/// - A stretch over more than one take is a segment in each (a new one also where a take's source goes back, its clips
+///   played out of their order), their text shared by the words heard in each, cut between words (between characters,
+///   for a script written without spaces with fewer words than parts).
+/// - What is heard outside every paragraph found is grouped into sentences as `TranslationUnits` groups it. Those next to
+///   a paragraph found (from the end of its stretch, or to the start of the next one's) that say its first or last words
+///   again, 60 % of their words or more (`isRepetition`: a false start, a sentence read twice), are its own: its segments
+///   stretch over them, within the take its stretch ends (or starts) in. Of the others, those of `leftoverWords` words or
+///   more are the `leftovers`, for the Mac to translate; shorter ones, fillers mostly, are dropped.
 public struct ScriptCaptionAlignment: Equatable, Sendable {
     public static let id = "scriptCaptionAlign-1"
 
@@ -50,6 +58,12 @@ public struct ScriptCaptionAlignment: Equatable, Sendable {
     public static let cellLimit = 40_000_000
     /// The fewest words of a sentence said outside the script that is translated.
     public static let leftoverWords = 3
+    /// The most words heard without a match between two matches of a paragraph that keep them in one group (`trimEdges`).
+    static let edgeGap = 4
+    /// The most matches of a group at a paragraph's edge that is dropped when it is apart from the rest (`trimEdges`).
+    static let edgeMatches = 2
+    /// The share of a sentence's words, in percent, that says a paragraph's words again (`isRepetition`).
+    static let repetitionShare = 60
 
     public init(segments: [TranslatedSegment], leftovers: [TranslationUnit], unheard: [Int]) {
         self.segments = segments
@@ -75,21 +89,79 @@ public struct ScriptCaptionAlignment: Equatable, Sendable {
         guard let transcript = document.transcript else {
             return ScriptCaptionAlignment(segments: [], leftovers: [], unheard: Array(script.indices))
         }
-        let matched = matches(scriptWords, heard.map { ScriptWords.normalized($0.text) })
+        let heardWords = heard.map { ScriptWords.normalized($0.text) }
+        var matched = matches(scriptWords, heardWords)
 
-        var segments: [TranslatedSegment] = []
+        // Each paragraph's stretch, from its first match to its last, once its matches are compact and its stray edges gone.
+        var spans = [ClosedRange<Int>?](repeating: nil, count: paragraphs.count)
         var unheard: [Int] = []
         var covered = [Bool](repeating: false, count: heard.count)
         for (number, paragraph) in paragraphs.enumerated() {
+            compact(&matched, of: paragraph.words, script: scriptWords, heard: heardWords)
+            trimEdges(&matched, of: paragraph.words)
             let found = paragraph.words.compactMap { matched[$0] }
-            // 40 % or more of its words, in whole numbers.
-            guard !paragraph.words.isEmpty, found.count * 5 >= paragraph.words.count * 2, let first = found.first,
-                let last = found.last
-            else {
+            guard isFound(found.count, of: paragraph.words.count), let first = found.first, let last = found.last else {
                 unheard.append(number)
                 continue
             }
+            spans[number] = first...last
             for index in first...last { covered[index] = true }
+        }
+
+        // What is heard outside every stretch, by runs between two of them, in sentences: those that say a paragraph's
+        // first or last words again (a false start, a sentence read twice) are its own; the others of `leftoverWords`
+        // words or more are left over.
+        var endingAt: [Int: Int] = [:]
+        var startingAt: [Int: Int] = [:]
+        for (number, span) in spans.enumerated() {
+            guard let span else { continue }
+            endingAt[span.upperBound] = number
+            startingAt[span.lowerBound] = number
+        }
+        var stretchedStart = [Int?](repeating: nil, count: paragraphs.count)
+        var stretchedEnd = [Int?](repeating: nil, count: paragraphs.count)
+        var leftovers: [TranslationUnit] = []
+        var start = 0
+        while start < heard.count {
+            guard !covered[start] else {
+                start += 1
+                continue
+            }
+            var end = start
+            while end < heard.count, !covered[end] { end += 1 }
+            let sentences = TranslationUnits.sentenceRanges(of: heard[start..<end], in: transcript)
+            func repeats(_ sentence: Range<Int>, _ number: Int?) -> Bool {
+                guard let number else { return false }
+                return isRepetition(heardWords[sentence], of: scriptWords[paragraphs[number].words])
+            }
+            // From the run's start, what the paragraph before it says again; from its end, what the one after it does. A
+            // paragraph's segments stretch over them while they are of the take its stretch ends (or starts) in.
+            var (low, high) = (0, sentences.count)
+            if let before = start > 0 ? endingAt[start - 1] : nil {
+                var stretching = true
+                while low < high, repeats(sentences[low], before) {
+                    stretching = stretching && heard[sentences[low].lowerBound].ref.take == heard[start - 1].ref.take
+                    if stretching { stretchedEnd[before] = sentences[low].upperBound - 1 }
+                    low += 1
+                }
+            }
+            if let after = end < heard.count ? startingAt[end] : nil {
+                var stretching = true
+                while high > low, repeats(sentences[high - 1], after) {
+                    stretching = stretching && heard[sentences[high - 1].lowerBound].ref.take == heard[end].ref.take
+                    if stretching { stretchedStart[after] = sentences[high - 1].lowerBound }
+                    high -= 1
+                }
+            }
+            for sentence in sentences[low..<high] where sentence.count >= leftoverWords {
+                if let unit = TranslationUnits.unit(of: Array(heard[sentence]), in: transcript) { leftovers.append(unit) }
+            }
+            start = end
+        }
+
+        var segments: [TranslatedSegment] = []
+        for (number, paragraph) in paragraphs.enumerated() {
+            guard let span = spans[number] else { continue }
             let caption = script[number].caption
             let sentences = captionSentences(caption)
             guard let opening = sentences.first, let closing = sentences.last else { continue }
@@ -110,23 +182,14 @@ public struct ScriptCaptionAlignment: Equatable, Sendable {
                     }
                 }
             } else {
-                parts = [(first...last, opening.lowerBound..<closing.upperBound)]
+                parts = [(span, opening.lowerBound..<closing.upperBound)]
             }
+            guard !parts.isEmpty else { continue }
+            if let first = stretchedStart[number] { parts[0].heard = first...parts[0].heard.upperBound }
+            if let last = stretchedEnd[number] { parts[parts.count - 1].heard = parts[parts.count - 1].heard.lowerBound...last }
             for part in parts {
                 segments += Self.segments(of: part.heard, text: String(caption[part.text]), heard: heard, transcript: transcript)
             }
-        }
-
-        var leftovers: [TranslationUnit] = []
-        var run: Int?
-        for index in 0...heard.count {
-            if index < heard.count, !covered[index] {
-                if run == nil { run = index }
-                continue
-            }
-            guard let start = run else { continue }
-            run = nil
-            leftovers += TranslationUnits.sentences(of: heard[start..<index], in: transcript).filter { $0.words >= leftoverWords }
         }
         return ScriptCaptionAlignment(segments: tidied(segments, in: transcript), leftovers: leftovers, unheard: unheard)
     }
@@ -197,6 +260,79 @@ public struct ScriptCaptionAlignment: Equatable, Sendable {
             }
         }
         return result
+    }
+
+    /// Whether a paragraph of `count` words, `found` of them matched, is found: 40 % of its words or more (in whole
+    /// numbers), and two of them at least when it has two or more, so one common short word ("y") never finds a short one.
+    static func isFound(_ found: Int, of count: Int) -> Bool {
+        count > 0 && found * 5 >= count * 2 && (found >= 2 || count == 1)
+    }
+
+    /// The matches of `paragraph`'s words (indices in `script`) after its first moved to the earliest words heard that
+    /// match them, in order: never later than where the alignment put them, so nothing else moves. The alignment, read back
+    /// from the end, takes the latest of two places a word could be matched in; a paragraph's stretch then ran on over
+    /// its last words said again in what is improvised after it ("…los pedidos. Fíjense que los pedidos de hoy…"). Its
+    /// first match stays: a false start before it is a repetition (`isRepetition`), not its start.
+    static func compact(_ matched: inout [Int?], of paragraph: Range<Int>, script: [String], heard: [String]) {
+        var previous: Int?
+        for index in paragraph {
+            guard let current = matched[index] else { continue }
+            guard let after = previous else {
+                previous = current
+                continue
+            }
+            var earliest = after + 1
+            while earliest < current, !alike(script[index], heard[earliest]) { earliest += 1 }
+            matched[index] = earliest
+            previous = earliest
+        }
+    }
+
+    /// The matches of `paragraph`'s words without its stray edges: its matches are cut into groups where more than
+    /// `edgeGap` words heard without a match are between two of them, and a group at either end of `edgeMatches` matches or
+    /// fewer is dropped while another is left. A word or two of the paragraph said inside what is improvised next to it is
+    /// not its start or its end, and what is improvised is then left over whole.
+    static func trimEdges(_ matched: inout [Int?], of paragraph: Range<Int>) {
+        var groups: [[Int]] = []
+        for index in paragraph {
+            guard let heard = matched[index] else { continue }
+            if let last = groups.last?.last, let previous = matched[last], heard - previous - 1 <= edgeGap {
+                groups[groups.count - 1].append(index)
+            } else {
+                groups.append([index])
+            }
+        }
+        var (low, high) = (0, groups.count)
+        while high - low > 1, groups[low].count <= edgeMatches {
+            for index in groups[low] { matched[index] = nil }
+            low += 1
+        }
+        while high - low > 1, groups[high - 1].count <= edgeMatches {
+            for index in groups[high - 1] { matched[index] = nil }
+            high -= 1
+        }
+    }
+
+    /// Whether `sentence`, words heard (normalized), says a paragraph's words again: `repetitionShare` of them or more
+    /// match, in order (a longest common subsequence, `alike`), its first words or its last, as many as the sentence has.
+    static func isRepetition(_ sentence: ArraySlice<String>, of paragraph: ArraySlice<String>) -> Bool {
+        let count = sentence.count
+        // `count × repetitionShare` matches cannot come from fewer words of the paragraph.
+        guard count > 0, count * repetitionShare <= paragraph.count * 100 else { return false }
+        let edge = min(count, paragraph.count)
+        for words in [paragraph.prefix(edge), paragraph.suffix(edge)] {
+            var row = [Int](repeating: 0, count: words.count + 1)
+            for said in sentence {
+                var diagonal = 0
+                for (column, word) in words.enumerated() {
+                    let above = row[column + 1]
+                    row[column + 1] = alike(word, said) ? diagonal + 1 : max(above, row[column])
+                    diagonal = above
+                }
+            }
+            if row[words.count] * 100 >= count * repetitionShare { return true }
+        }
+        return false
     }
 
     /// Whether two normalized words match: `TeleprompterAlignment.similarity(a, b) >= minimumSimilarity`, without working
@@ -287,15 +423,16 @@ public struct ScriptCaptionAlignment: Equatable, Sendable {
         return gap.firstIndex(where: { $0.isWhitespace })
     }
 
-    /// The segments of the words heard in `range`, with `text`: one for each run of them in one take, from its first
-    /// word's start to its last's end, the text shared by their words (`shared`); none for a part left without text.
+    /// The segments of the words heard in `range`, with `text`: one for each run of them in one take (a new one where the
+    /// take changes or its source goes back, `TranslationUnits.follows`), from its first word's start to its last's end,
+    /// the text shared by their words (`shared`); none for a part left without text.
     private static func segments(
         of range: ClosedRange<Int>, text: String, heard: [KeptWord], transcript: Transcript
     ) -> [TranslatedSegment] {
         var runs: [[KeptWord]] = []
         for index in range {
             let word = heard[index]
-            if let last = runs.last?.last, last.ref.take == word.ref.take {
+            if let last = runs.last?.last, TranslationUnits.follows(word, last, in: transcript) {
                 runs[runs.count - 1].append(word)
             } else {
                 runs.append([word])
