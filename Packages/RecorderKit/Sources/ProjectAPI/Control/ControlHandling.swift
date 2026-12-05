@@ -222,6 +222,10 @@ public enum ControlHandling {
             guard let step else {
                 return result("translateCaptions", changed: false, label: nil, created: nil, session: session, warnings: warnings)
             }
+            // The transcript was made again in another language while this was worked out: it is not what was translated.
+            guard session.document.transcript?.language == translation.from else {
+                throw APIError(.refused, "translateCaptions: the transcript changed its language meanwhile: try it again")
+            }
             // No `await` from here to `perform`: what was checked is what the step applies to.
             try checkNotGesturing(editor)
             let before = session.document.logSequence

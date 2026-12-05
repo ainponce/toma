@@ -98,7 +98,7 @@ import Transcription
                 (nil, "translating captions needs macOS 26"),
                 (
                     downloadable,
-                    "the translation from es-MX to en is not on this Mac: download it in Toma (Captions ▸ Translate To) or in "
+                    "the translation from es-MX to en is not on this Mac: download it in "
                         + "System Settings ▸ General ▸ Language & Region ▸ Translation Languages"
                 ),
                 (unsupported, "this Mac does not translate es-MX to en"),
@@ -115,6 +115,17 @@ import Transcription
             }
             #expect(try treeHash(url) == before)
         }
+    }
+
+    /// What the warning counts is what is sent: the words left after the fillers, and a unit of fillers only is none.
+    @Test func theUnitsSentAreCountedWithoutFillers() {
+        let range = HostTime(nanoseconds: 0)..<HostTime(nanoseconds: 1_000_000_000)
+        let units = [
+            TranslationUnit(take: "take-001", source: range, text: "Eh, mm…", words: 2),
+            TranslationUnit(take: "take-001", source: range, text: "Uno eh dos tres eh", words: 5),
+        ]
+        let sent = CaptionTranslationWork.withoutFillers(units, language: "es-MX")
+        #expect(sent.map(\.text) == ["Uno dos tres"] && sent.map(\.words) == [3])
     }
 
     @Test func whatIsAskedIsChecked() async throws {
@@ -149,6 +160,9 @@ import Transcription
             #expect(await error(.translateCaptions(language: "en", script: tooMany))?.code == .invalidCommand)
             let empty = await error(.translateCaptions(language: "en", script: [paragraph, ScriptCaption(said: " \n", caption: "x")]))
             #expect(empty?.code == .invalidCommand && empty?.message.contains("paragraph 2") == true)
+            // A `said` of only cue marks says nothing either.
+            let marks = await error(.translateCaptions(language: "en", script: [paragraph, ScriptCaption(said: "[[inicio]]", caption: "x")]))
+            #expect(marks?.code == .invalidCommand && marks?.message.contains("paragraph 2") == true)
             #expect(translator.calls.isEmpty)
             await project.close()
             #expect(try treeHash(url) == before)
@@ -180,7 +194,7 @@ import Transcription
             #expect(result.changed && result.label == "captions.translation")
             #expect(
                 result.warnings == [
-                    #"paragraph 2 was not heard: "Esto no se dijo nunca en…""#, "8 words outside the script were translated on this Mac",
+                    #"paragraph 2 was not heard: "Esto no se dijo nunca en…""#, "7 words outside the script were translated on this Mac",
                 ])
             #expect(translator.calls.map(\.texts) == [[Self.secondSent]])
             let translation = try #require(project.document.captions.translation)
@@ -217,8 +231,8 @@ import Transcription
             #expect(result.changed)
             #expect(
                 result.warnings == [
-                    "8 words outside the script have no captions: the translation from es-MX to en is not on this Mac: download it in "
-                        + "Toma (Captions ▸ Translate To) or in System Settings ▸ General ▸ Language & Region ▸ Translation Languages"
+                    "7 words outside the script have no captions: the translation from es-MX to en is not on this Mac: download it in "
+                        + "System Settings ▸ General ▸ Language & Region ▸ Translation Languages"
                 ])
             #expect(project.document.captions.translation?.segments.map(\.text) == ["One to twelve."])
             #expect(downloadable.calls.isEmpty)

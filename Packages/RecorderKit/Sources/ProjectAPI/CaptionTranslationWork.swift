@@ -90,7 +90,8 @@ public enum CaptionTranslationWork {
         }
         var held: [ScriptCaption] = []
         for (index, paragraph) in script.enumerated() {
-            guard !paragraph.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            // What is said, without its cue marks: a `said` of only marks (`[[inicio]]`) says nothing.
+            guard !ScriptCues.lenient(paragraph.said).display.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw APIError(.invalidCommand, "translateCaptions: paragraph \(index + 1) of the script has an empty said")
             }
             var paragraph = paragraph
@@ -121,7 +122,8 @@ public enum CaptionTranslationWork {
             warnings.append("paragraph \(index + 1) was not heard: \"\(quoted(script[index].said))\"")
         }
         var segments = alignment.segments
-        let leftovers = alignment.leftovers
+        // What is sent to be translated, without the filler words: what the warning counts, and nothing sent says nothing.
+        let leftovers = withoutFillers(alignment.leftovers, language: from)
         guard !leftovers.isEmpty else { return segments }
         let words = leftovers.reduce(0) { $0 + $1.words }
         let counted = words == 1 ? "1 word outside the script" : "\(words) words outside the script"
@@ -161,7 +163,7 @@ public enum CaptionTranslationWork {
     private static func notOnThisMac(from: String, to: String) -> APIError {
         APIError(
             .notAvailable,
-            "the translation from \(from) to \(to) is not on this Mac: download it in Toma (Captions ▸ Translate To) or in "
+            "the translation from \(from) to \(to) is not on this Mac: download it in "
                 + "System Settings ▸ General ▸ Language & Region ▸ Translation Languages")
     }
 
@@ -182,18 +184,24 @@ public enum CaptionTranslationWork {
         return kept.joined(separator: " ")
     }
 
+    /// `units` with their filler words (`fillers-1`, "eh", "um"…) left out, so they never come back as words ("eh" →
+    /// "and"); a unit of fillers only is dropped.
+    static func withoutFillers(_ units: [TranslationUnit], language: String) -> [TranslationUnit] {
+        units.compactMap { unit -> TranslationUnit? in
+            var unit = unit
+            unit.text = withoutFillers(unit.text, language: language)
+            unit.words = unit.text.split(whereSeparator: \.isWhitespace).count
+            return unit.text.isEmpty ? nil : unit
+        }
+    }
+
     /// `units` translated on this Mac in one batch, each a segment `by: device`; one whose translation is blank has none.
-    /// Their filler words (`fillers-1`, "eh", "um"…) are left out first, so they never come back as words ("eh" → "and");
-    /// a unit of fillers only is not translated.
+    /// Their filler words are left out first (`withoutFillers`), so a unit of fillers only is not translated.
     private static func deviceSegments(
         _ units: [TranslationUnit], translator: (any CaptionTranslator)?, from: String, to: String
     ) async throws(APIError) -> [TranslatedSegment] {
         guard let translator else { throw APIError(.notAvailable, "translating captions needs macOS 26") }
-        let units = units.compactMap { unit -> TranslationUnit? in
-            var unit = unit
-            unit.text = withoutFillers(unit.text, language: from)
-            return unit.text.isEmpty ? nil : unit
-        }
+        let units = withoutFillers(units, language: from)
         guard !units.isEmpty else { return [] }
         let texts: [String]
         do {
