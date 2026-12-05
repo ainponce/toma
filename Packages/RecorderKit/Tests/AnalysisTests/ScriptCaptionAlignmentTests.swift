@@ -213,6 +213,16 @@ private func segment(_ text: String, _ words: [TranscriptWord], _ range: ClosedR
             ])
     }
 
+    @Test func aCaptionSharedBetweenTakesKeepsItsLineBreaks() {
+        // A line break of a caption starts a caption (`translatedCaptions-1`): its part keeps it, and one between two parts
+        // is where they are cut.
+        #expect(ScriptCaptionAlignment.shared("Hello everyone\ntoday we go", by: [1, 1]) == ["Hello everyone\ntoday", "we go"])
+        #expect(ScriptCaptionAlignment.shared("Hello there\n\n  everyone", by: [2, 1]) == ["Hello there", "everyone"])
+        #expect(ScriptCaptionAlignment.shared("一二\n三四五六", by: [1, 1, 1]) == ["一二", "三四", "五六"])
+        #expect(ScriptCaptionAlignment.shared("一二三\n四五六", by: [1, 1]) == ["一二三", "四五六"])
+        #expect(ScriptCaptionAlignment.shared("一二\n三四五六", by: [2, 1, 1]).joined(separator: "|") == "一二\n三|四五|六")
+    }
+
     @Test func anEmptyCaptionIsNoSegmentButItsWordsAreTheScripts() throws {
         var quiet = script
         quiet[1].caption = "  "

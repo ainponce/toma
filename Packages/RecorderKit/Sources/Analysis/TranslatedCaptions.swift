@@ -15,14 +15,17 @@ import ProjectFormat
 ///   range empty or inverted, its text blank: a document edited by hand) is left out, never trapped on.
 /// - Its text, in capitals in the captions' language when the style asks, is cut into captions of `captionLines-1`'s
 ///   capacity with balanced lines (`CaptionLines.capacity(outputSize:)`): a caption ends after a sentence end (`.`, `?`, `!`
-///   or `…`, or the full-width `。`, `？` or `！`, closing quotes and brackets after it ignored) and where the next word no
-///   longer fits. A run of characters without a space longer than a line, of a script written without spaces (Chinese,
-///   Japanese, Thai…), is cut between its characters, none of them put on a line's start that cannot open one (`、`,
-///   `。`, a closing bracket); any other word longer than a line stays whole, as `captionLines-1` keeps it.
-/// - Each caption takes its share of the segment's output range in proportion to its characters (without the spaces put
-///   between its words), one after the other; the last ends `CaptionLines.tail` after the range. Every caption lasts at
-///   least `CaptionLines.minimumDuration`, never past the start of the next one nor the end of the output; one left with
-///   no time (its segment overlapped by another) is not shown.
+///   or `…`, or the full-width `。`, `？` or `！`, closing quotes and brackets after it ignored), at a line break of the text
+///   and where the next word no longer fits. A run of characters without a space longer than a line, of a script written
+///   without spaces (Chinese, Japanese, Thai…), is cut between its characters, none of them put on a line's start that
+///   cannot open one (`、`, `。`, a closing bracket); any other word longer than a line stays whole, as `captionLines-1`
+///   keeps it.
+/// - Each caption takes its share of the segment's time in proportion to its characters (without the spaces put between
+///   its words), one after the other, and at least `min(CaptionLines.minimumDuration, time / count)`. That time is the
+///   segment's output range and, when it is less than `minimumDuration` for each caption, as much of the silence after it
+///   as they need, up to the start of the next segment or the end of the output. The last ends `CaptionLines.tail` after
+///   the range. Every caption lasts at least `minimumDuration`, never past the start of the next one nor the end of the
+///   output; one left with no time (its segment overlapped by another) is not shown.
 /// - Each word of a caption is over its share of the caption by characters, to the start of the next word (the last, to
 ///   the caption's end), and points to the word of the transcript heard at its start: the last word of the segment's take
 ///   kept and started by then, or failing it its first, so a double click on the timeline still finds the text. The words
@@ -44,7 +47,7 @@ public enum TranslatedCaptions {
         let kept = TranscriptTiming.keptWords(of: document, timeMap: timeMap)
         let said = Said(transcript, kept: kept)
 
-        var drafts: [Draft] = []
+        var placed: [Placed] = []
         for (order, segment) in translation.segments.enumerated() {
             // Checked before the range is made: an inverted one would trap.
             guard segment.start < segment.end, let take = takeIndices[segment.take], let clips = clipsByTake[segment.take]
@@ -57,19 +60,22 @@ public enum TranslatedCaptions {
             else { continue }
             let text = uppercase ? segment.text.uppercased(with: locale) : segment.text
             let groups = Self.groups(of: Self.units(of: text, capacity: capacity), capacity: capacity)
-            let weights = groups.map(Self.weight)
-            let total = weights.reduce(0, +)
-            guard total > 0 else { continue }
-            let length = output.upperBound - output.lowerBound
-            var starts: [Int64] = []
-            var before = 0
-            for weight in weights {
-                starts.append(output.lowerBound + Self.share(of: length, part: before, total: total))
-                before += weight
-            }
-            for (index, group) in groups.enumerated() {
-                let end = index + 1 < groups.count ? starts[index + 1] : CaptionLines.added(output.upperBound, CaptionLines.tail)
-                drafts.append(Draft(start: starts[index], naturalEnd: end, order: order, index: index, take: take, units: group))
+            guard groups.map(Self.weight).reduce(0, +) > 0 else { continue }
+            placed.append(Placed(output: output, order: order, take: take, groups: groups))
+        }
+        // In output order, so each knows where the next one starts.
+        placed.sort { ($0.output.lowerBound, $0.order) < ($1.output.lowerBound, $1.order) }
+
+        var drafts: [Draft] = []
+        for (number, segment) in placed.enumerated() {
+            let next = min(number + 1 < placed.count ? placed[number + 1].output.lowerBound : .max, timeMap.duration)
+            let starts = Self.starts(of: segment.groups.map(Self.weight), over: segment.output, next: next)
+            let last = CaptionLines.added(segment.output.upperBound, CaptionLines.tail)
+            for (index, group) in segment.groups.enumerated() {
+                let end = index + 1 < starts.count ? starts[index + 1] : last
+                drafts.append(
+                    Draft(
+                        start: starts[index], naturalEnd: end, order: segment.order, index: index, take: segment.take, units: group))
             }
         }
         guard !drafts.isEmpty else { return [] }
@@ -91,17 +97,31 @@ public enum TranslatedCaptions {
     // MARK: - Internal
 
     /// A piece of a segment's text that a line can break before: a word, or a character of a run of a script written
-    /// without spaces; `glued`, joined to the one before it without a space.
+    /// without spaces; `glued`, joined to the one before it without a space; `startsCaption`, after a line break of the
+    /// text, so a caption starts with it.
     struct Unit: Equatable {
         var text: String
         var glued: Bool
+        var startsCaption = false
     }
 
     /// The units of `text`: its words (split at any whitespace), each also cut after a full-width sentence end inside it,
-    /// and a piece longer than a line of a script written without spaces cut into its characters.
+    /// and a piece longer than a line of a script written without spaces cut into its characters. The first of a line of
+    /// the text after the first starts a caption.
     static func units(of text: String, capacity: (lines: Int, characters: Int)) -> [Unit] {
         var units: [Unit] = []
-        for token in text.split(whereSeparator: { $0.isWhitespace }) {
+        for line in text.split(whereSeparator: \.isNewline) {
+            let first = units.count
+            units += lineUnits(of: line, capacity: capacity)
+            if first > 0, first < units.count { units[first].startsCaption = true }
+        }
+        return units
+    }
+
+    /// The units of `line`, a line of a segment's text, as `units(of:capacity:)` makes them.
+    private static func lineUnits(of line: Substring, capacity: (lines: Int, characters: Int)) -> [Unit] {
+        var units: [Unit] = []
+        for token in line.split(whereSeparator: { $0.isWhitespace }) {
             let characters = Array(token)
             var pieces: [ArraySlice<Character>] = []
             var (start, index) = (0, 0)
@@ -139,11 +159,12 @@ public enum TranslatedCaptions {
         return units
     }
 
-    /// `units` grouped into captions: a new one after a sentence end and where the next unit no longer fits.
+    /// `units` grouped into captions: a new one after a sentence end, after a line break of the text and where the next
+    /// unit no longer fits.
     static func groups(of units: [Unit], capacity: (lines: Int, characters: Int)) -> [[Unit]] {
         var groups: [[Unit]] = []
         for unit in units {
-            if var current = groups.last, let last = current.last, !endsSentence(last.text) {
+            if !unit.startsCaption, var current = groups.last, let last = current.last, !endsSentence(last.text) {
                 current.append(unit)
                 if split(current, capacity: capacity) != nil {
                     groups[groups.count - 1] = current
@@ -216,6 +237,39 @@ public enum TranslatedCaptions {
 
     /// What a line of a script without spaces never starts with: it stays with the character before it.
     private static let noLineStart: Set<Character> = closers.union(sentenceEnds).union(["、", "，", "：", "；"])
+
+    /// A segment shown: its output range, its place in the translation, the index of its take in the transcript and its
+    /// captions' units.
+    private struct Placed {
+        var output: Range<Int64>
+        var order: Int
+        var take: Int
+        var groups: [[Unit]]
+    }
+
+    /// Where the captions of a segment over `output` start, by `weights` (their characters), the next segment (or the end
+    /// of the output) at `next`. Their time is the segment's, and when that is less than `CaptionLines.minimumDuration`
+    /// each, as much of the silence after it as they need for it, up to `next`. They share that time by their weights,
+    /// each starting at least `min(minimumDuration, time / count)` after the one before it and as long before its end.
+    static func starts(of weights: [Int], over output: Range<Int64>, next: Int64) -> [Int64] {
+        let count = Int64(weights.count)
+        let start = output.lowerBound
+        let (all, overflow) = CaptionLines.minimumDuration.multipliedReportingOverflow(by: count)
+        let end = max(output.upperBound, min(overflow ? .max : CaptionLines.added(start, all), next))
+        let length = end - start
+        let gap = count > 0 ? min(CaptionLines.minimumDuration, length / count) : 0
+        let total = weights.reduce(0, +)
+        var starts: [Int64] = []
+        var before = 0
+        for (index, weight) in weights.enumerated() {
+            let proportional = start + share(of: length, part: before, total: max(total, 1))
+            let earliest = starts.last.map { $0 + gap } ?? start
+            let latest = end - (count - Int64(index)) * gap
+            starts.append(min(max(proportional, earliest), latest))
+            before += weight
+        }
+        return starts
+    }
 
     /// A caption before its end is known: where it starts, where its segment would end it, its segment's place in the
     /// translation and its own in the segment (what orders two that start together), the index of its take in the

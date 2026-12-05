@@ -377,13 +377,23 @@ public struct ScriptCaptionAlignment: Equatable, Sendable {
 
     /// `text` shared among parts by `weights` (the words heard in each), in order: by its words, each part as many as its
     /// share rounded (half up); by its characters when it has fewer words than parts and is of a script written without
-    /// spaces. One part has the text as it is. A part may be empty.
+    /// spaces. Inside a part, a line break of the text stays (it starts a caption, `translatedCaptions-1`). One part has
+    /// the text as it is. A part may be empty.
     static func shared(_ text: String, by weights: [Int]) -> [String] {
         guard weights.count > 1 else { return [text] }
-        var pieces = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let lines = text.split(whereSeparator: \.isNewline)
+        // The pieces of the text, each with whether a line of it starts with it (but the first).
+        func pieces(_ split: (Substring) -> [String]) -> [(text: String, opensLine: Bool)] {
+            var pieces: [(text: String, opensLine: Bool)] = []
+            for line in lines {
+                for (index, piece) in split(line).enumerated() { pieces.append((piece, index == 0 && !pieces.isEmpty)) }
+            }
+            return pieces
+        }
+        var all = pieces { $0.split(whereSeparator: { $0.isWhitespace }).map(String.init) }
         var separator = " "
-        if pieces.count < weights.count, text.contains(where: TranslatedCaptions.isWrittenWithoutSpaces) {
-            pieces = text.filter { !$0.isWhitespace }.map(String.init)
+        if all.count < weights.count, text.contains(where: TranslatedCaptions.isWrittenWithoutSpaces) {
+            all = pieces { $0.filter { !$0.isWhitespace }.map(String.init) }
             separator = ""
         }
         let total = max(weights.reduce(0, +), 1)
@@ -391,8 +401,13 @@ public struct ScriptCaptionAlignment: Equatable, Sendable {
         var (start, cumulative) = (0, 0)
         for (index, weight) in weights.enumerated() {
             cumulative += weight
-            let end = index == weights.count - 1 ? pieces.count : max(start, (pieces.count * cumulative * 2 + total) / (2 * total))
-            parts.append(pieces[start..<end].joined(separator: separator))
+            let end = index == weights.count - 1 ? all.count : max(start, (all.count * cumulative * 2 + total) / (2 * total))
+            var part = ""
+            for position in start..<end {
+                if position > start { part += all[position].opensLine ? "\n" : separator }
+                part += all[position].text
+            }
+            parts.append(part)
             start = end
         }
         return parts

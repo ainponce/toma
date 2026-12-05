@@ -99,6 +99,31 @@ private func weight(_ caption: Caption) -> Int { caption.text.filter { !$0.isWhi
         #expect(end.map(\.output) == [ns(1.8)..<ns(2)])
     }
 
+    @Test func theCaptionsOfAShortSegmentTakeTheSilenceAfterIt() {
+        // Four captions for 0.4 s said: they go on into the silence up to the next segment, 0.8 s each.
+        let text = "Yes. Indeed. Absolutely. Right."
+        let roomy = F.captions(translated([F.segment(text, from: 1, to: 1.4), F.segment("Next.", from: 6, to: 7)]))
+        #expect(roomy.map(\.text) == ["Yes.", "Indeed.", "Absolutely.", "Right.", "Next."])
+        #expect(roomy.prefix(4).map(\.output) == [ns(1)..<ns(1.8), ns(1.8)..<ns(2.6), ns(2.6)..<ns(3.4), ns(3.4)..<ns(4.2)])
+        // The next one close: what there is up to it, evenly at least (0.6 s for four, 0.15 s each), never 57 ms.
+        let tight = F.captions(translated([F.segment(text, from: 1, to: 1.4), F.segment("Next.", from: 1.6, to: 2)]))
+        #expect(tight.prefix(4).map(\.output) == [ns(1)..<ns(1.15), ns(1.15)..<ns(1.3), ns(1.3)..<ns(1.45), ns(1.45)..<ns(1.6)])
+        // Never past the end of the output.
+        let last = F.captions(translated([F.segment(text, from: 1, to: 1.4)], sequence: [F.clip(1, from: 0, to: 2)]))
+        #expect(last.map(\.output) == [ns(1)..<ns(1.25), ns(1.25)..<ns(1.5), ns(1.5)..<ns(1.75), ns(1.75)..<ns(2)])
+        // With time enough, by characters, but none shorter than 0.8 s: "Then…" gets 0.8 s, not 0.6.
+        let quoted = F.captions(translated([F.segment("He said “stop.” Then… nothing", from: 0, to: 3)]))
+        #expect(quoted.map(\.output) == [0..<ns(1.4), ns(1.4)..<ns(2.2), ns(2.2)..<ns(3.3)])
+    }
+
+    @Test func aLineBreakInTheTextStartsACaption() {
+        let captions = F.captions(translated([F.segment("First we open the panel\nand then the filter", from: 0, to: 4)]))
+        #expect(captions.map(\.text) == ["First we open the panel", "and then the filter"])
+        // Blank lines and spaces around them are one break.
+        let spaced = F.captions(translated([F.segment("Hello  \n\n  everyone", from: 0, to: 2)]))
+        #expect(spaced.map(\.text) == ["Hello", "everyone"])
+    }
+
     @Test func capitalsAreTheCaptionsLanguages() {
         var style = CaptionStyle.default
         style.uppercase = true
