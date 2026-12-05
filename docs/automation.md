@@ -176,8 +176,13 @@ texto, corrigiendo y volviendo a transcribir. Hay dos modos:
     cuentan. `caption` es su subtítulo, en `language`.
   - Toma busca cada párrafo en lo dicho y muestra su `caption` mientras suena. Si `said` y `caption` tienen la misma
     cantidad de oraciones, cada oración del subtítulo va con la suya.
+  - Un salto de línea en `caption` empieza un subtítulo nuevo, y cuenta como final de oración.
   - Un párrafo salteado no corre los tiempos de los demás, y lo improvisado (3 palabras seguidas o más) se traduce en la
     Mac. Si el par no está en la Mac, eso queda sin subtítulo y el resultado lo avisa.
+  - Los tropiezos al leer son del párrafo: un arranque en falso («Con este filtro… con este filtro vemos…») o una
+    oración leída dos veces, al principio o al final, no se traducen, y el subtítulo del párrafo los cubre. Lo improvisado
+    después de un párrafo se traduce entero, aunque repita sus últimas palabras.
+  - Un párrafo de dos palabras o más necesita que se oigan al menos dos: un «y» suelto no lo encuentra.
   - Un guion que cubre todo lo dicho no usa la traducción de la Mac. Un `caption` vacío no da subtítulo, a propósito.
 
 Lo que conviene saber:
@@ -195,8 +200,9 @@ Lo que conviene saber:
   - Si no saldría ningún subtítulo, `refused`, o `notAvailable` cuando la razón es que la Mac no traduce lo dicho.
 - **Después.** `translateCaptions` reemplaza la traducción que haya, y con el mismo resultado responde `changed: false`.
   - Los cortes, las pausas acortadas y las velocidades que vengan después mueven cada subtítulo con su frase.
-  - Una frase cortada en más de la mitad desaparece. Una cortada en menos se sigue mostrando entera: para que coincida,
-    volver a traducir después de editar.
+  - Si se corta más de la mitad de lo dicho en una frase o un párrafo (de sus palabras), su subtítulo desaparece.
+    Acortar las pausas o cortar los silencios de adentro no lo oculta. Si se corta menos, se sigue mostrando entero: para
+    que coincida, volver a traducir después de editar.
   - `removeCaptionTranslation` vuelve al idioma hablado.
   - Poner, cambiar y sacar la traducción se deshace de a un paso («Idioma de los subtítulos»).
 - **Lo que se lee.** `toma info` (y `project_info`) dice `captions.translation`: el idioma, el de la transcripción, la
