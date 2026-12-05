@@ -56,6 +56,25 @@ private func sentences(_ document: EditDocument) -> [TranslationUnit] {
         #expect(sentences(swapped).map(\.text) == ["tres cuatro", "uno dos"])
     }
 
+    @Test func aSentenceEndsWhereItsTakesSourceGoesBack() {
+        // A take's clips played out of their order (a document edited by hand): "tres cuatro" then "uno dos", one after
+        // the other in the output. Like a change of take, the source going back ends a sentence, so no stretch of the
+        // source runs over the other's.
+        let words = F.words(["uno", "dos", "tres", "cuatro"])
+        let transcript = F.document(words: words).transcript!
+        let order = [2, 3, 0, 1]
+        let heard = order.enumerated().map { index, word in
+            KeptWord(
+                ref: TranscriptWordRef(take: 0, word: word), text: words[word].text,
+                output: Int64(index) * 400_000_000..<Int64(index) * 400_000_000 + 300_000_000)
+        }
+        #expect(
+            TranslationUnits.sentences(of: heard[...], in: transcript) == [
+                TranslationUnit(take: F.takeID, source: words[2].start..<words[3].end, text: "tres cuatro", words: 2),
+                TranslationUnit(take: F.takeID, source: words[0].start..<words[1].end, text: "uno dos", words: 2),
+            ])
+    }
+
     @Test func cutWordsAreLeftOutAndACutInsideASentenceIsClosed() {
         // "dos" is cut; "uno" and "tres" are 0.1 s apart in the output: one sentence, over the cut.
         let words = F.words(["uno", "dos", "tres"])
