@@ -4,24 +4,23 @@ import SwiftUI
 import Transcription
 
 /// "Translate To", under "Show Captions" (subtítulos traducidos design, "Editor"): a menu with "Don't Translate" and the
-/// languages this Mac translates to from the transcript's, found when the row appears and when that language changes.
-/// Choosing one translates on this Mac (a spinner, the menu off meanwhile) and puts it in one step; "Don't Translate"
+/// languages this Mac translates to from the transcript's, found once for each language (the model keeps them).
+/// Choosing one translates on this Mac (a spinner, the menu off meanwhile, in a task of the model that folding the tab does not cancel) and puts it in one step; "Don't Translate"
 /// takes it away. With a translation the menu says its language, and "(from the script)" when a segment came from the
 /// script. Why it failed, or how to add languages when there are none, is a note under the row.
 struct TranslateToRow: View {
     let model: EditorModel
     let translation: CaptionTranslation?
 
-    /// The languages this Mac translates to, `nil` until they are found.
-    @State private var targets: [String]?
-    @State private var work: Task<Void, Never>?
-    @State private var failure: String?
+    /// The languages this Mac translates to, `nil` until they are found (once for each transcript language, in the model).
+    private var targets: [String]? { language.flatMap { model.translationTargets[$0] } }
+    private var failure: String? { model.captionTranslationFailure }
 
     /// The menu's choice for "Don't Translate".
     private static let none = ""
 
     private var language: String? { model.document?.transcript?.language }
-    private var isTranslating: Bool { work != nil }
+    private var isTranslating: Bool { model.isTranslatingCaptions }
 
     var body: some View {
         if let language {
@@ -43,17 +42,13 @@ struct TranslateToRow: View {
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .fixedSize()
-                    .disabled(targets == nil || isTranslating || !model.canEdit)
+                    .disabled(isTranslating || !model.canEdit)
                 }
                 if let note {
                     CaptionsNote(verbatim: note.text, warning: note.warning)
                 }
             }
-            .task(id: language) { targets = await TranslationLanguages.installedTargets(from: language) }
-            .onDisappear {
-                work?.cancel()
-                work = nil
-            }
+            .task(id: language) { await model.findTranslationTargets(from: language) }
         }
     }
 
@@ -85,6 +80,14 @@ struct TranslateToRow: View {
     private var note: (text: String, warning: Bool)? {
         if let failure { return (failure, true) }
         if let targets, targets.isEmpty, translation == nil {
+            if EditorModel.captionTranslator == nil {
+                return (
+                    String(
+                        localized: "Translating captions needs macOS 26.",
+                        comment: "The Captions tab: the note under Translate To before macOS 26, which has no translation on this Mac"),
+                    false
+                )
+            }
             return (
                 String(
                     localized:
@@ -98,16 +101,11 @@ struct TranslateToRow: View {
 
     private func choose(_ id: String) {
         guard id != current, !isTranslating else { return }
-        failure = nil
         guard id != Self.none else {
+            model.captionTranslationFailure = nil
             model.removeCaptionTranslation()
             return
         }
-        work = Task {
-            let reason = await model.translateCaptions(to: id)
-            guard !Task.isCancelled else { return }
-            failure = reason
-            work = nil
-        }
+        model.startCaptionTranslation(to: id)
     }
 }

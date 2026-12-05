@@ -3,6 +3,7 @@ import Editing
 import Foundation
 import ProjectAPI
 import ProjectFormat
+import Transcription
 
 /// The captions' translation from the editor (subtítulos traducidos design, "Editor"): the same work and the same step as
 /// the `translateCaptions` command, done here in the automatic mode (on this Mac, no script).
@@ -19,7 +20,8 @@ extension EditorModel {
             guard !Task.isCancelled, canEdit, let now = self.document, now.transcript?.language == translation.from,
                 let step = CaptionCommands.setTranslation(translation, in: now)
             else { return nil }
-            perform(step)
+            // An undo of its own, never joined to the step of a burst before it ("Don't Translate" a moment later).
+            perform(step, joiningBurst: false)
             return nil
         } catch {
             guard !Task.isCancelled else { return nil }
@@ -30,12 +32,38 @@ extension EditorModel {
     /// "Don't Translate": the captions go back to the language spoken.
     func removeCaptionTranslation() {
         guard canEdit, let document, let step = CaptionCommands.setTranslation(nil, in: document) else { return }
-        perform(step)
+        perform(step, joiningBurst: false)
+    }
+
+    /// The languages this Mac translates to from `language`, looked up once for each and kept in `translationTargets`.
+    func findTranslationTargets(from language: String) async {
+        guard translationTargets[language] == nil else { return }
+        let found = await TranslationLanguages.installedTargets(from: language)
+        guard !Task.isCancelled else { return }
+        translationTargets[language] = found
+    }
+
+    /// Translates the captions into `language` in a task of the model (folding the Style tab leaves it running), with the
+    /// spinner and the failure in `isTranslatingCaptions` and `captionTranslationFailure`.
+    func startCaptionTranslation(to language: String) {
+        guard captionTranslationTask == nil else { return }
+        captionTranslationFailure = nil
+        isTranslatingCaptions = true
+        captionTranslationTask = Task { [weak self] in
+            guard let self else { return }
+            let reason = await translateCaptions(to: language)
+            if !Task.isCancelled { captionTranslationFailure = reason }
+            isTranslatingCaptions = false
+            captionTranslationTask = nil
+        }
     }
 
     /// The sentence of a translation that failed: the Mac's missing languages say how to add them; the rest, the API's
     /// own reason without the command's name.
     private static func translationFailure(_ error: APIError) -> String {
+        if error.code == .notAvailable, captionTranslator == nil { return String(
+                localized: "Translating captions needs macOS 26.",
+                comment: "The Captions tab: the note under Translate To before macOS 26, which has no translation on this Mac") }
         if error.code == .notAvailable { return String(
                 localized: "To translate, add languages in System Settings › General › Language & Region › Translation Languages.",
                 comment: "The Captions tab: no language to translate the captions to is on this Mac, and where to add one") }
