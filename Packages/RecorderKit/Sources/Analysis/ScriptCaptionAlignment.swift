@@ -121,34 +121,33 @@ public struct ScriptCaptionAlignment: Equatable, Sendable {
         var stretchedStart = [Int?](repeating: nil, count: paragraphs.count)
         var stretchedEnd = [Int?](repeating: nil, count: paragraphs.count)
         var leftovers: [TranslationUnit] = []
-        var start = 0
-        while start < heard.count {
-            guard !covered[start] else {
-                start += 1
+        var runStart = 0
+        while runStart < heard.count {
+            guard !covered[runStart] else {
+                runStart += 1
                 continue
             }
-            var end = start
-            while end < heard.count, !covered[end] { end += 1 }
-            let sentences = TranslationUnits.sentenceRanges(of: heard[start..<end], in: transcript)
-            func repeats(_ sentence: Range<Int>, _ number: Int?) -> Bool {
-                guard let number else { return false }
-                return isRepetition(heardWords[sentence], of: scriptWords[paragraphs[number].words])
+            var runEnd = runStart
+            while runEnd < heard.count, !covered[runEnd] { runEnd += 1 }
+            let sentences = TranslationUnits.sentenceRanges(of: heard[runStart..<runEnd], in: transcript)
+            func repeats(_ sentence: Range<Int>, _ number: Int) -> Bool {
+                isRepetition(heardWords[sentence], of: scriptWords[paragraphs[number].words])
             }
             // From the run's start, what the paragraph before it says again; from its end, what the one after it does. A
             // paragraph's segments stretch over them while they are of the take its stretch ends (or starts) in.
             var (low, high) = (0, sentences.count)
-            if let before = start > 0 ? endingAt[start - 1] : nil {
+            if runStart > 0, let before = endingAt[runStart - 1] {
                 var stretching = true
                 while low < high, repeats(sentences[low], before) {
-                    stretching = stretching && heard[sentences[low].lowerBound].ref.take == heard[start - 1].ref.take
+                    stretching = stretching && heard[sentences[low].lowerBound].ref.take == heard[runStart - 1].ref.take
                     if stretching { stretchedEnd[before] = sentences[low].upperBound - 1 }
                     low += 1
                 }
             }
-            if let after = end < heard.count ? startingAt[end] : nil {
+            if runEnd < heard.count, let after = startingAt[runEnd] {
                 var stretching = true
                 while high > low, repeats(sentences[high - 1], after) {
-                    stretching = stretching && heard[sentences[high - 1].lowerBound].ref.take == heard[end].ref.take
+                    stretching = stretching && heard[sentences[high - 1].lowerBound].ref.take == heard[runEnd].ref.take
                     if stretching { stretchedStart[after] = sentences[high - 1].lowerBound }
                     high -= 1
                 }
@@ -156,7 +155,7 @@ public struct ScriptCaptionAlignment: Equatable, Sendable {
             for sentence in sentences[low..<high] where sentence.count >= leftoverWords {
                 if let unit = TranslationUnits.unit(of: Array(heard[sentence]), in: transcript) { leftovers.append(unit) }
             }
-            start = end
+            runStart = runEnd
         }
 
         var segments: [TranslatedSegment] = []
